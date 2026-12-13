@@ -19,12 +19,14 @@ function pool(c,p,r,seed=5,kind=3){
    c.closePath();c.fillStyle=color;c.fill()
   }
   const lobes=kind===1?[[0,0,.74],[.62*Math.cos(seed),.55*Math.sin(seed),.5],[-.5*Math.cos(seed*1.7),.62*Math.sin(seed*1.7+1),.36]]:[[0,0,1]];
-  for(let [x,y,k] of lobes)at(c,x,y,k,x*7,()=>{c.save();c.globalAlpha*=.25;stain(1.05,p.mid,.16);c.restore();stain(1,p.ink,.12)});
+  // Borde de tinta continuo. El halo apenas asoma entre las barbas de la estampa.
+  for(let [x,y,k] of lobes)at(c,x,y,k,x*7,()=>{c.save();c.globalAlpha*=.18;stain(1.018,p.mid,.09);c.restore();stain(1,p.ink,.055)});
   for(let [x,y,k] of lobes)at(c,x,y,k,x*7,()=>{
-   stain(kind?.84:.7,p.dark,.15);
+   stain(kind?.62:.54,p.dark,.075);
    // menisco: un filo de papel sigue el borde en luz
-   c.beginPath();c.arc(kind===2?.25:0,0,.56,pi*1.06,pi*1.5);c.lineWidth=.03;c.strokeStyle=p.paper;c.stroke();
-   c.beginPath();c.arc(kind===2?.25:0,0,.47,pi*1.12,pi*1.3);c.lineWidth=.02;c.stroke()
+   const rim=kind===2?.32:.54;
+   c.beginPath();c.arc(0,0,rim,pi*1.06,pi*1.36);c.lineWidth=.034;c.strokeStyle=p.paper;c.stroke();
+   c.beginPath();c.arc(0,0,rim-.08,pi*1.12,pi*1.26);c.lineWidth=.02;c.stroke()
   });
   for(let i=0;i<[110,200,300,420][kind];i++){
    let a=tau*rnd(),l=radius(a)+rnd()**4*.62,s=.004+.033*rnd()**4;

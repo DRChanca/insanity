@@ -1,11 +1,12 @@
 // Figuras vivas: rumbo y vista con histéresis, paso, retroceso, civiles (rojo y huida), caminantes
 // del paseo, director de altas y separación.
-import { CIVIL, PARCA, SERAPH, SPAWN, FLIGHT, KNOCK, FACING, GAIT, WALK, FIRST_CUSTODIO, POLICE } from './config.js';
+import { CIVIL, PARCA, SERAPH, SPAWN, FLIGHT, KNOCK, FACING, GAIT, WALK, FIRST_CUSTODIO, POLICE, ECSTASY } from './config.js';
 import { world } from './world.js';
 import { view, confine, inField } from './view.js';
+import { S as ecstasy } from './ecstasy.js';
 import { clamp, rng, TAU, PI } from './util.js';
 import { tread, slip } from './gore.js';
-import { snd } from './audio/sfx.js';
+import { snd } from './sfxgate.js';
 
 const rand = rng(1234567);
 export const random = () => rand();
@@ -38,7 +39,7 @@ export function make(kind, def, x, y) {
     id: world.nextId++, order: world.order++, kind, k: def.k, r: def.r, v: def.v, hp: def.hp, maxHp: def.hp, dmg: def.dmg, pts: def.pts,
     x, y, hx: 0, hy: 1, view: 1, flip: false, viewHold: 1, gait: 0, speed: 0, entering: SPAWN.entry, alive: true,
     kb: null, st: 'chase', stT: 0, charges: 0, soleAcc: 0, soleSide: 0, hurtT: 9, squash: 1, tx: 0, ty: 0,
-    straightT: 0, type: def.type, tier: def.tier || 0, stepAcc: 0,
+    straightT: 0, type: def.type, tier: def.tier || 0, stepAcc: 0, gore: def.gore, rush: false,
   };
   world.ents.push(e);
   return e;
@@ -62,7 +63,7 @@ function stepKnock(e, dt) {
 export function move(e, dx, dy, speed, dt, nominal = e.v) {
   const l = Math.hypot(dx, dy);
   if (l < 1e-6 || speed <= 0) { gait(e, 0, nominal, dt); face(e, 0, 0, dt); return 0; }
-  const s = Math.min(speed * dt, l === Infinity ? speed * dt : speed * dt);
+  const s = speed * dt;
   e.x += dx / l * s; e.y += dy / l * s;
   face(e, dx, dy, dt); gait(e, speed, nominal, dt);
   tread(e, s);
@@ -74,11 +75,14 @@ const atEdge = e => e.x <= view.field.x0 + 0.5 || e.x >= view.field.x1 - 0.5 || 
 
 // ── Civiles en rojo ──
 export function civilRed(e, dt) {
-  const p = world.player, dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy), v = e.v * speedMul();
+  const rushing = ecstasy.active || ecstasy.avalanche;
+  if (e.rush && !rushing) e.rush = false;
+  const rush = e.rush && rushing ? ECSTASY.rushMul : 1;
+  const p = world.player, dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy), v = e.v * speedMul() * rush;
   e.stT += dt;
   if (e.type === 'B') {
     if (e.st === 'chase') {
-      if (d <= PARCA.trigger) { e.st = 'crouch'; e.stT = 0; e.lx = dx / d; e.ly = dy / d; face(e, dx, dy, dt, true); snd('b_aviso', { x: e.x, y: e.y }); gait(e, 0, e.v, dt); return; }
+      if (d <= PARCA.trigger) { e.st = 'crouch'; e.stT = 0; e.lx = d ? dx / d : e.hx; e.ly = d ? dy / d : e.hy; face(e, dx, dy, dt, true); snd('b_aviso', { x: e.x, y: e.y }); gait(e, 0, e.v, dt); return; }
       move(e, dx, dy, v, dt);
     } else if (e.st === 'crouch') {
       gait(e, 0, e.v, dt); e.squash = 0.75;
@@ -116,7 +120,7 @@ export function hitCancel(e) { if (e.type === 'B' && (e.st === 'dash' || e.st ==
 export function civilFlight(e, dt) {
   const p = world.player, dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
   if (e.st === 'cross') {
-    if (d < FLIGHT.scare) { e.st = 'flee'; e.fx = dx / d; e.fy = dy / d; }
+    if (d < FLIGHT.scare) e.st = 'flee-start';
     else { move(e, e.tx - e.x, e.ty - e.y, WALK.speed, dt, e.v); if (Math.hypot(e.tx - e.x, e.ty - e.y) < 2) { e.tx += e.tx - e.sx; e.ty += e.ty - e.sy; } }
   }
   if (e.st !== 'cross') {
@@ -165,13 +169,21 @@ export function walker(e, dt) {
 export const director = { next: SPAWN.first, attempts: 0 };
 export function resetDirector() { director.next = SPAWN.first; director.attempts = 0; }
 
+// Salas (rooms.js, docs/ROOMS.md): la sala activa decide qué tipo entra (pick), con qué ficha (def) y por
+// dónde (point). Un gancho ausente, o point que devuelve null, deja lo de la calle: tramos de SPAWN y
+// perímetro del campo. pick consume random() igual que pickType, así la calle no cambia.
+const roomHooks = { pick: null, def: null, point: null };
+export function setSpawnHooks(h = {}) { roomHooks.pick = h.pick || null; roomHooks.def = h.def || null; roomHooks.point = h.point || null; }
+
 function weightsAt(t) { let w = SPAWN.brackets[0][1]; for (const [from, ws] of SPAWN.brackets) if (t >= from) w = ws; return w; }
 function pickType(t) {
+  if (roomHooks.pick) return roomHooks.pick(t, random);
   const w = weightsAt(t), sum = w.reduce((a, b) => a + b, 0); let r = random() * sum;
   for (let i = 0; i < 4; i++) { r -= w[i]; if (r < 0) return 'ABCD'[i]; }
   return 'A';
 }
 export function spawnPoint() {
+  if (roomHooks.point) { const q = roomHooks.point(random, SPAWN.minDist); if (q) return q; }
   const f = view.field, p = world.player, w = f.x1 - f.x0, h = f.y1 - f.y0, per = 2 * (w + h);
   for (let i = 0; i < SPAWN.tries; i++) {
     let u = random() * per, x, y;
@@ -187,10 +199,11 @@ const civilCount = () => { let n = 0; for (const e of world.ents) if (e.alive &&
 
 function spawnCivil(flight) {
   if (civilCount() >= SPAWN.maxCivil - SPAWN.civilPerLevel * world.level) return; // descartar exceso sin deuda; la calle se vacía con la busca
-  const type = pickType(world.t), pt = spawnPoint(), e = make('civil', civilDef(type), pt.x, pt.y);
+  const id = pickType(world.t), def = roomHooks.def ? roomHooks.def(id) : civilDef(id), type = def.type, pt = spawnPoint(), e = make('civil', def, pt.x, pt.y);
+  e.rk = def.rk || type; // tipo de la sala (en la calle, la letra); def.type es la conducta A–D
   face(e, world.player.x - e.x, world.player.y - e.y, 0, true);
   if (flight) { e.st = 'cross'; e.sx = e.x; e.sy = e.y; e.tx = 2 * view.C.x - e.x; e.ty = 2 * view.C.y - e.y; }
-  else snd('alta_' + type, { x: e.x, y: e.y, type });
+  else snd('alta_' + type, { x: e.x, y: e.y, type, who: e.rk });
 }
 export function directorStep(dt, flight) {
   if (world.t < director.next) return;

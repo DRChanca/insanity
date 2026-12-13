@@ -42,9 +42,10 @@ const R = {
     if (o.pool) L.push(N('B', [['hp', 3000]], 0.08 * k, 1, 45));
     return { cat: 'gore', prio: 12, bus: 'gore', layers: L, fmul: r(0.2) }; },
   resbalon: () => ({ cat: 'gore', prio: 12, bus: 'gore', layers: [N('R', [['bp', [700, 300, 100], 3]], 0.12, 5, 100)] }),
-  golpe: o => { const v = golpeVar++ % 3, killing = o.kills > 0, strong = !!o.strong && !killing;
-    const L = [N('B', [['bp', [900, 2600, 45], 1.2]], 0.12, 5, 40), N('B', [['hp', 2200]], 0.3, 0.5, 22)];
+  golpe: o => { const v = golpeVar++ % 3, killing = o.kills > 0, strong = !!o.strong && !killing, pw = o.power || 0;
+    const L = [N('B', [['bp', [900, 2600, 45], 1.2]], 0.12 + Math.min(0.06, pw * 0.01), 5, 40), N('B', [['hp', 2200]], 0.3, 0.5, 22)];
     if (v === 2) L.push(S('sine', 3100, 0.1, 0, 6));
+    if (pw >= 1) L.push(N('B', [['bp', [2600, 1200, 55], 2.2]], 0.08 + Math.min(0.06, pw * 0.01), 1, 50));
     if (!killing) {
       L.push(S('sine', [[150, 42], [120, 36], [175, 50]][v].concat([90]), [0.75, 0.75, 0.7][v] * (strong ? 1.2 : 1), 1, [110, 120, 100][v], { shape: 'suave' }));
       const bf = [650, 520, 800][v]; [0, 26, 52].forEach((at, i) => L.push(N('R', [['bp', bf, 0.9]], [0.3, 0.2, 0.12][i], 1, 29, { at, bus: 'gore' })));
@@ -157,6 +158,275 @@ const R = {
     return { cat: 'gore', prio: 10, bus: 'gore', layers: L, gainMul: o.k };
   },
   burbuja: () => ({ cat: 'gore', prio: 10, bus: 'gore', layers: [S('sine', [180, 320, 40], 0.07, 2, 40)] }),
+
+  // 4.13 Poderes (I SIEGA .. VII AURA)
+  poder_sello: o => {
+    const k = 2 ** (((o.tier || 1) - 1) * 2 / 12), f0 = 164.81 * k;
+    return { cat: 'ui', prio: 1, bus: 'ui', layers: [
+      N('M', [['lp', 220]], 0.55, 1, 90, { bus: 'cuerpo' }),
+      S('sine', [110, 42, 180], 0.65, 1, 200, { shape: 'suave', bus: 'cuerpo' }),
+      N('B', [['hp', 3200]], 0.2, 0, 12),
+      { src: 'sawtooth', srcs: [f0, f0 * 1.5, f0 * 2], filt: [['lp', [500, 3400, 120], 1.2]], shape: 'suave', p: 0.11, a: 8, s: 180, d: 340, at: 20, rev: 0.4, bus: 'cuerpo' },
+      S('triangle', f0 * 3, 0.12, 2, 260, { at: 55, rev: 0.35 }),
+    ] };
+  },
+  poder_acometida: () => ({ cat: 'poder', prio: 6, bus: 'cuerpo', fmul: r(0.06), layers: [
+    N('B', [['bp', [650, 2900, 95], 1.8]], 0.32, 4, 95),
+    S('sine', [145, 52, 75], 0.48, 1, 85, { shape: 'suave' }),
+    N('R', [['lp', 500]], 0.2, 2, 70),
+  ] }),
+  poder_lanza: () => ({ cat: 'poder', prio: 6, bus: 'armas', fmul: r(0.05), layers: [
+    N('B', [['bp', [3900, 1100, 110], 3]], 0.34, 0.5, 110),
+    S('sawtooth', [920, 260, 95], 0.16, 1, 95, { filt: [['hp', 750]], shape: 'sucia' }),
+    N('R', [['bp', [1300, 420, 65], 2]], 0.24, 1, 70, { bus: 'gore' }),
+  ] }),
+  poder_trueno: () => ({ cat: 'poder', prio: 3, bus: 'cuerpo', bed: true, layers: [
+    N('B', [], 0.85, 0, 10),
+    S('sine', [115, 26, 420], 0.9, 1, 460, { shape: 'suave' }),
+    N('M', [['lp', [360, 95, 520]]], 0.6, 2, 540),
+    N('R', [['bp', [1700, 260, 380], 1.2]], 0.38, 2, 400, { rev: 0.45 }),
+  ] }),
+  poder_espejo: o => ({ cat: 'poder', prio: 4, bus: 'armas', fmul: r(0.04), layers: [
+    S('sine', [2500, 1550, 110], o.sniper ? 0.34 : 0.24, 0.3, 130, { rev: 0.35 }),
+    S('sine', [4150, 2850, 95], o.sniper ? 0.22 : 0.15, 0.3, 110, { rev: 0.35 }),
+    S('triangle', 3320, o.sniper ? 0.18 : 0.11, 0, 160, { rev: 0.35 }),
+    ...(o.sniper ? [S('sine', [160, 60, 110], 0.55, 0.5, 120, { bus: 'cuerpo' }), N('B', [['hp', 3800]], 0.25, 0, 16)] : []),
+  ] }),
+  poder_aura: o => {
+    const k = Math.min(1.4, 0.85 + 0.12 * (o.n || 1));
+    return { cat: 'poder', prio: 8, bus: 'gore', fmul: r(0.1), layers: [
+      N('R', [['bp', [900, 1950, 90], 2.4]], 0.22 * k, 4, 95, { am: ['sawtooth', 38, 0.85] }),
+      N('B', [['hp', 3200]], 0.12 * k, 2, 65),
+    ] };
+  },
+
+  // 4.14 Botín (tinta verde: marca, suelta, aviso, caducidad y recogida por tipo)
+  botin_marca: () => ({ cat: 'botin', prio: 10, bus: 'ambiente', fmul: r(0.04), layers: [
+    S('sine', 1760, 0.055, 2, 85), S('sine', 2637, 0.04, 2, 95, { at: 28 }),
+  ] }),
+  botin_suelta: o => ({ cat: 'botin', prio: 8, bus: 'ui', fmul: r(0.05), layers: [
+    S('triangle', o.flight ? [1100, 1660, 60] : [940, 1420, 55], 0.15, 1, 65),
+    S('sine', o.flight ? 2637 : 2217, 0.09, 0.5, 55, { at: 48 }),
+  ] }),
+  botin_aviso: () => ({ cat: 'botin', prio: 10, bus: 'ui', layers: [
+    S('sine', 1318.5, 0.075, 1, 35), S('sine', 1318.5, 0.06, 1, 35, { at: 90 }),
+  ] }),
+  botin_caduca: () => ({ cat: 'botin', prio: 11, bus: 'ui', layers: [
+    N('B', [['bp', [2200, 700, 80], 2]], 0.06, 2, 80),
+    S('sine', [520, 270, 75], 0.055, 1, 80),
+  ] }),
+  botin_vida: () => ({ cat: 'botin', prio: 4, bus: 'ui', layers: [
+    S('triangle', 523.25, 0.2, 2, 80), S('triangle', 783.99, 0.2, 2, 110, { at: 60 }),
+    S('sine', 1046.5, 0.12, 2, 180, { at: 115, rev: 0.3 }),
+    S('sine', [95, 55, 80], 0.26, 2, 90, { bus: 'cuerpo' }),
+  ] }),
+  botin_locura: o => ({ cat: 'botin', prio: 4, bus: 'cuerpo', layers: [
+    { src: 'sawtooth', srcs: [[164.8, 233.1, 220], [246.9, 349.2, 220]], filt: [['lp', [500, 2800, 220], 1.4]], shape: 'sucia', p: 0.12, a: 8, s: 120, d: 180 },
+    S('sine', o.flight ? [75, 160, 260] : [62, 115, 190], 0.45, 2, 220, { shape: 'suave' }),
+    ...(o.flight ? [N('B', [['bp', [800, 4800, 280], 2]], 0.22, 10, 280)] : []),
+  ] }),
+  botin_ira: () => ({ cat: 'botin', prio: 4, bus: 'cuerpo', layers: [
+    S('sine', [92, 42, 160], 0.6, 1, 180, { shape: 'suave' }),
+    { src: 'sawtooth', srcs: [110, 164.8], shape: 'sucia', filt: [['lp', [600, 2200, 140], 1.2]], p: 0.15, a: 4, s: 120, d: 180 },
+    S('triangle', 880, 0.14, 1, 120, { at: 40, rev: 0.3 }),
+  ] }),
+  botin_x2: () => ({ cat: 'botin', prio: 4, bus: 'ui', layers: [
+    S('triangle', 880, 0.18, 1, 65), S('triangle', 1318.5, 0.18, 1, 75, { at: 55 }),
+    S('triangle', 1760, 0.16, 1, 140, { at: 110, rev: 0.3 }),
+  ] }),
+  botin_furia: () => ({ cat: 'botin', prio: 4, bus: 'cuerpo', layers: [
+    N('B', [['bp', [700, 3800, 180], 2]], 0.24, 6, 190),
+    S('sawtooth', [220, 440, 180], 0.15, 4, 200, { filt: [['lp', 2400]], shape: 'suave' }),
+    S('sine', [120, 60, 100], 0.4, 1, 110),
+  ] }),
+  botin_soborno: () => ({ cat: 'botin', prio: 4, bus: 'ui', layers: [
+    N('B', [['bp', 2500, 1.5]], 0.16, 2, 55),
+    N('M', [['lp', 240]], 0.32, 1, 70, { at: 35 }),
+    S('triangle', 659.25, 0.16, 1, 80, { at: 55 }), S('triangle', 493.88, 0.16, 1, 150, { at: 125 }),
+  ] }),
+  botin_fin_x2: () => ({ cat: 'botin', prio: 9, bus: 'ui', layers: [
+    S('triangle', 880, 0.11, 1, 50), S('triangle', 659.25, 0.09, 1, 90, { at: 55 }),
+  ] }),
+  botin_fin_furia: () => ({ cat: 'botin', prio: 9, bus: 'ui', layers: [
+    N('R', [['lp', [1800, 400, 160]]], 0.12, 5, 160), S('sine', [220, 130, 140], 0.1, 2, 140),
+  ] }),
+
+  // 4.15 Salas: salidas, paso de hoja, persecución y sucesos propios de cada sala (azul / rojo)
+  sala_abre: () => ({ cat: 'ui', prio: 3, bus: 'ui', layers: [
+    N('M', [['lp', 240]], 0.35, 1, 85, { bus: 'cuerpo' }),
+    N('B', [['bp', 2800, 3]], 0.18, 0.5, 35),
+    S('sine', 587.33, 0.17, 1, 220, { at: 45, rev: 0.35 }),
+    S('sine', 880, 0.17, 1, 320, { at: 110, rev: 0.35 }),
+  ] }),
+  sala_sigue: o => {
+    const hi = (o.level || 1) >= 4;
+    const steps = Array.from({ length: 4 }, (_, i) => [i * 220, i % 2 ? (hi ? 988 : 880) : (hi ? 740 : 660)]);
+    return { cat: 'presencia', prio: 4, bus: 'ambiente', layers: [
+      { src: 'square', f: steps, filt: [['lp', 1100, 1]], p: 0, lin: [0.02, 0.09], s: 860, cut: 80, rev: 0.45 },
+    ] };
+  },
+  sala_cruza: () => ({ cat: 'ui', prio: 3, bus: 'cuerpo', layers: [
+    N('M', [['lp', 190]], 0.38, 1, 95),
+    N('B', [['bp', [1400, 500, 130], 1.4]], 0.18, 4, 130),
+  ] }),
+  sala_pagina: o => {
+    const out = o.stage === 'out', dir = o.side === 'E' ? 1 : o.side === 'W' ? -1 : 0;
+    const panRamp = dir ? (out ? [0.5 * dir, -0.5 * dir, 260] : [-0.5 * dir, 0.5 * dir, 240]) : null;
+    const L = out
+      ? [N('R', [['bp', [700, 2600, 260], 1.1]], 0.24, 15, 250), N('B', [['hp', 3200]], 0.09, 20, 210)]
+      : [N('R', [['bp', [2400, 650, 240], 1.1]], 0.22, 10, 230), N('M', [['lp', 220]], 0.2, 2, 80, { at: 170 })];
+    return { cat: 'ui', prio: 3, bus: 'ui', layers: L, pan: panRamp ? panRamp[0] : undefined, panRamp };
+  },
+  sala_entra: () => ({ cat: 'ui', prio: 4, bus: 'cuerpo', layers: [
+    S('sine', [92, 46, 95], 0.38, 1, 110),
+    N('B', [['bp', 1800, 1.2]], 0.09, 5, 130, { rev: 0.3 }),
+  ] }),
+  sala_telefono: o => ({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: o.red
+    ? [{ src: 'sawtooth', srcs: [311, 330], filt: [['bp', 1500, 3]], am: ['sine', 26, 0.9], p: 0.075, a: 5, s: 240, d: 60, glide: [-180, 300] }]
+    : [{ src: 'sine', srcs: [440, 480], am: ['sine', 20, 0.85], p: 0.055, a: 4, s: 140, d: 25 },
+       { src: 'sine', srcs: [440, 480], am: ['sine', 20, 0.85], p: 0.055, a: 4, s: 140, d: 25, at: 220 }] }),
+  sala_teclado: o => ({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: Array.from({ length: 6 }, (_, i) =>
+    N('B', [['bp', o.red ? rr(1800, 2600) : rr(2800, 3800), o.red ? 6 : 4]], o.red ? 0.06 : 0.045, 0, 5, { at: i * rr(42, 72) })) }),
+  sala_fotocopia: o => ({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: o.red
+    ? [S('sawtooth', [78, 54, 580], 0.07, 40, 160, { s: 400, shape: 'sucia', filt: [['lp', 680]] })]
+    : [S('sawtooth', pts([[0, 110], [280, 145], [560, 110]]), 0.045, 40, 100, { s: 440, filt: [['lp', 850]] }), N('R', [['bp', 1500, 2]], 0.04, 40, 120, { s: 400 })] }),
+  sala_campana: o => ({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: o.red
+    ? [1, 2, 2.76].map((k, i) => S('sine', 220 * k, 0.07 * [1, 0.5, 0.3][i], 1, 750, { glide: [-120, 450], rev: 0.45 }))
+    : [1, 2.76, 5.4].map((k, i) => S('sine', 880 * k, 0.055 * [1, 0.45, 0.25][i], 0.5, 360, { rev: 0.35 })) }),
+  sala_rumor: o => ({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: o.red
+    ? [{ src: 'sawtooth', srcs: [110, 116.5], filt: [['bp', 520, 4]], p: 0.065, a: 140, s: 260, d: 220, rev: 0.4 }]
+    : [N('R', [['bp', 460, 2]], 0.06, 120, 220, { s: 200 }), N('R', [['bp', 960, 2]], 0.045, 140, 200, { s: 180 })] }),
+  sala_turno: o => ({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: o.red
+    ? [S('sine', 880, 0.065, 2, 200, { rev: 0.4 }), S('sine', 622.25, 0.065, 2, 320, { at: 190, rev: 0.4 })]
+    : [S('sine', 1046.5, 0.06, 2, 180, { rev: 0.3 }), S('sine', 880, 0.06, 2, 260, { at: 170, rev: 0.3 })] }),
+  sala_monedas: o => ({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: o.red
+    ? [S('sine', 0, 0.045, 0.5, 150, { srcs: [1420, 2110, 3180] }), N('B', [['bp', 2800, 5]], 0.055, 0, 35, { at: 55 })]
+    : Array.from({ length: 4 }, (_, i) => S('sine', rr(3800, 6200), 0.045, 0.3, 45, { at: i * rr(35, 65) })) }),
+  sala_aplausos: o => ({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: o.red
+    ? [N('B', [['bp', [1800, 900, 420], 2]], 0.08, 20, 140, { s: 280, am: ['square', 16, 0.9] }), S('sawtooth', [260, 185, 380], 0.04, 20, 160, { s: 200, filt: [['bp', 800, 3]] })]
+    : Array.from({ length: 9 }, (_, i) => N('B', [['bp', rr(1200, 2200), 1.8]], 0.048, 1, 24, { at: i * 48 + rr(0, 20), rev: 0.3 })) }),
+  sala_cartel: o => ({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: o.red
+    ? [N('B', [['hp', 4200]], 0.075, 0, 35), S('sawtooth', 60, 0.06, 5, 220, { shape: 'rota', filt: [['lp', 1100]] })]
+    : [N('B', [['hp', 3500]], 0.05, 0, 8), S('sine', 120, 0.04, 5, 240)] }),
+
+  // 4.16 Ataques bestiales (por bus `bestia` para atravesar el filtro de tiempo parado) y tanqueta
+  ira_llena: () => ({ cat: 'poder', prio: 2, bus: 'bestia', bed: true, layers: [
+    S('sine', [92, 42, 220], 0.75, 1, 240, { shape: 'suave' }),
+    { src: 'sawtooth', srcs: [146.83, 220, 293.66], filt: [['lp', [450, 3200, 240], 1.3]], shape: 'suave', p: 0.14, a: 10, s: 240, d: 340, rev: 0.35 },
+    N('B', [['hp', 3400]], 0.22, 0, 14),
+  ] }),
+  ira_aviso: o => {
+    const f = o.left <= 1 ? 1174.7 : o.left === 2 ? 880 : 659.25;
+    return { cat: 'ui', prio: 2, bus: 'ui', layers: [
+      S('triangle', f, 0.18, 1, 55),
+      ...(o.left <= 1 ? [S('triangle', f * 1.25, 0.15, 1, 55, { at: 75 })] : []),
+    ] };
+  },
+  bestial_pulsa: () => ({ cat: 'poder', prio: 2, bus: 'bestia', bed: true, layers: [
+    N('B', [['hp', 2600]], 0.3, 0, 14),
+    S('sine', [165, 55, 90], 0.65, 1, 100, { shape: 'suave' }),
+    S('triangle', [520, 880, 70], 0.18, 1, 80),
+  ] }),
+  bestial_hostia_carga: () => ({ cat: 'poder', prio: 2, bus: 'bestia', bed: true, layers: [
+    N('B', [['bp', [2200, 280, 560], 2]], 0, 0, 5, { lin: [0.05, 0.38, 'exp'], s: 560, cut: 6 }),
+    S('sine', [55, 98, 560], 0, 0, 5, { lin: [0.12, 0.65, 'exp'], s: 560, cut: 6, shape: 'suave' }),
+    { src: 'sawtooth', srcs: [164.8, 174.6], filt: [['lp', [350, 2200, 560], 1.5]], shape: 'sucia', p: 0, lin: [0.03, 0.16, 'exp'], s: 560, cut: 6 },
+  ] }),
+  bestial_hostia: () => {
+    if (A.hooks.bestial) A.hooks.bestial('hostia', 'hit');
+    return { cat: 'poder', prio: 1, bus: 'bestia', bed: true, layers: [
+      N('B', [], 0.9, 0, 12),
+      S('sine', [115, 24, 650], 0.95, 1, 700, { shape: 'suave' }),
+      N('R', [['bp', [2400, 260, 440], 1.1]], 0.55, 1, 480, { rev: 0.4 }),
+      S('sine', 0, 0.18, 0.5, 420, { srcs: [220, 510, 940], rev: 0.45 }),
+    ] };
+  },
+  bestial_hostia_fin: () => ({ cat: 'poder', prio: 5, bus: 'cuerpo', layers: [
+    N('R', [['lp', [1200, 240, 220]]], 0.14, 5, 220),
+  ] }),
+  bestial_bomba_carga: () => ({ cat: 'poder', prio: 2, bus: 'bestia', bed: true, layers: [
+    N('R', [['bp', [240, 3400, 480], 2.4]], 0, 0, 5, { lin: [0.05, 0.42, 'exp'], s: 480, cut: 6 }),
+    S('sine', [145, 36, 480], 0, 0, 5, { lin: [0.15, 0.72, 'exp'], s: 480, cut: 6, shape: 'suave' }),
+    N('B', [['hp', 3800]], 0, 0, 5, { lin: [0.02, 0.18, 'exp'], s: 480, cut: 6, am: ['square', 24, 0.85] }),
+  ] }),
+  bestial_bomba: () => {
+    if (A.hooks.bestial) A.hooks.bestial('bomba', 'blast');
+    return { cat: 'poder', prio: 1, bus: 'bestia', bed: true, layers: [
+      N('B', [], 0.92, 0, 15),
+      S('sine', [98, 22, 780], 0.98, 1, 820, { shape: 'suave' }),
+      N('M', [['lp', [480, 90, 740]]], 0.65, 2, 760),
+      N('R', [['bp', [1800, 200, 580], 1]], 0.48, 2, 620, { rev: 0.5 }),
+    ] };
+  },
+  bestial_lluvia: o => {
+    const k = Math.min(1, 0.45 + 0.05 * (o.n || 6));
+    return { cat: 'gore', prio: 6, bus: 'gore', layers: Array.from({ length: 10 }, (_, i) => {
+      const at = i * 85 + rr(0, 35);
+      return [N('R', [['bp', rr(380, 950), 1.6]], 0.24 * k, 1, 65, { at }), N('B', [['hp', 3400]], 0.09 * k, 0, 12, { at: at + 8 })];
+    }).flat() };
+  },
+  bestial_bomba_fin: () => ({ cat: 'poder', prio: 5, bus: 'cuerpo', layers: [
+    N('M', [['lp', [260, 90, 250]]], 0.14, 5, 260),
+  ] }),
+  bestial_matanza_carga: o => {
+    const cnt = Math.max(3, Math.min(8, o.n || 5));
+    return { cat: 'poder', prio: 2, bus: 'bestia', bed: true, layers: [
+      S('sine', [68, 46, 340], 0.48, 8, 340, { shape: 'suave' }),
+      ...Array.from({ length: cnt }, (_, i) => S('triangle', 1200 + i * 260, 0.14, 0.3, 22, { at: i * (280 / cnt) })),
+    ] };
+  },
+  bestial_matanza_salto: o => {
+    const u = (o.i || 0) / Math.max(1, (o.n || 1) - 1);
+    return { cat: 'poder', prio: 5, bus: 'bestia', fmul: 1 + 0.45 * u, layers: [
+      N('B', [['bp', [900, 3600, 55], 2.4]], 0.24, 1, 58),
+      S('sine', [320, 780, 50], 0.14, 1, 55),
+    ] };
+  },
+  bestial_matanza_golpe: o => {
+    const u = (o.i || 0) / Math.max(1, (o.n || 1) - 1);
+    return { cat: 'poder', prio: 4, bus: 'bestia', fmul: 1 + 0.32 * u, layers: [
+      N('B', [['bp', [2600, 700, 75], 2]], o.cop ? 0.45 : 0.34, 0.5, 80),
+      S('sine', [155, 44, 90], o.cop ? 0.72 : 0.55, 0.5, 95, { shape: 'suave' }),
+      ...click(4, undefined, o.cop ? 0.42 : 0.3),
+    ] };
+  },
+  bestial_matanza_fin: o => {
+    if (o.x == null) return null; // bestial.js dispara el remate con {n,x,y} al caer y luego end() sin x
+    if (A.hooks.bestial) A.hooks.bestial('matanza', 'land');
+    return { cat: 'poder', prio: 2, bus: 'bestia', bed: true, layers: [
+      S('sine', [95, 28, 380], 0.85, 1, 420, { shape: 'suave' }),
+      N('B', [['hp', 3200]], 0.32, 0, 18),
+      S('sine', 0, 0.16, 0.5, 360, { srcs: [1318.5, 2637, 3951], rev: 0.4 }),
+    ] };
+  },
+  tanqueta_fuera: () => ({ cat: 'armas', prio: 3, bus: 'armas', layers: [
+    S('sawtooth', [76, 22, 540], 0.34, 5, 560, { filt: [['lp', 360]], shape: 'sucia' }),
+    S('sine', 0, 0.2, 0.5, 280, { srcs: [310, 695, 1420], rev: 0.3 }),
+    N('B', [['hp', 3000]], 0.22, 10, 440, { at: 80 }),
+  ] }),
+  tanqueta_vuelve: () => ({ cat: 'presencia', prio: 5, bus: 'ambiente', layers: [
+    S('sawtooth', pts([[0, 24], [320, 68], [560, 38]]), 0.26, 20, 200, { s: 360, filt: [['lp', 420]], shape: 'suave' }),
+    N('B', [['hp', 3800]], 0.14, 5, 240, { at: 320 }),
+  ] }),
+
+  // 4.17 Horda y éxtasis (modo negro)
+  horda_marcha: () => ({ cat: 'presencia', prio: 9, bus: 'ambiente', layers: [
+    ...[0, 130, 260, 390].map(at => N('M', [['lp', 165]], 0.24, 2, 70, { at })),
+    N('R', [['bp', 480, 1.2]], 0.11, 60, 340, { s: 180 }),
+  ] }),
+  horda_estampida: () => ({ cat: 'presencia', prio: 7, bus: 'ambiente', layers: [
+    N('R', [['bp', [420, 1650, 380], 1.4]], 0.22, 30, 200, { s: 240 }),
+    ...[0, 65, 130, 195, 260, 325].map(at => N('M', [['lp', 200]], 0.2, 1, 50, { at })),
+  ] }),
+  horda_corro: () => ({ cat: 'presencia', prio: 7, bus: 'ambiente', layers: [
+    N('B', [['bp', [900, 2100, 440], 2.4]], 0.14, 40, 260, { s: 180 }),
+    S('sine', 233.08, 0.08, 60, 440, { rev: 0.45 }),
+    S('sine', 329.63, 0.07, 60, 440, { rev: 0.45 }),
+  ] }),
+  extasis_golpe: o => ({ cat: 'gore', prio: 5, bus: 'gore', fmul: r(0.08), layers: [
+    S('sine', [108, 30, 88], Math.min(0.9, 0.65 + 0.06 * (o.n || 1)), 0.5, 95, { shape: 'suave' }),
+    ...click(2, rr(1900, 3400), 0.38),
+  ] }),
 };
 function bell(total) { return [1, 2, 2.76, 5.4].map((k, i) => S('sine', 196 * k, total * [1, 0.6, 0.4, 0.25][i] / 2.25, 1, 1400, { rev: 0.5 })); }
 function drops6(p, at0 = 0) { return Array.from({ length: 6 }, () => N('B', [['hp', 4000]], p, 0, 6, { at: at0 + rr(0, 120) })); }
@@ -214,9 +484,10 @@ const K6 = at => (A.lowQ ? [] : drops6(0.08, at));
 // stack: [{e, variant, rank}] ordenado por distancia. Reglas de aclarado de AUDIO 4.2.
 // Cada componente es una voz propia con su prioridad (K1/K2/K9 5, K3/K4/K8 8, K5b/K6/K7 10).
 export function killStack(stack, frenzy) {
-  if (!A.ctx || !A.on) return;
+  if (!A.ctx || !A.on || !stack || !stack.length) return;
   const t = now();
   kTimes = kTimes.filter(x => t - x < 1); kTimes.push(...stack.map(() => t));
+  if (A.hooks.extKill && A.hooks.extKill(stack.length, stack[0].e.x)) return; // modo negro: alimenta el rugido y da golpe seco
   const n = kTimes.length, fmul = shifts[kShift++ % 4];
   let delay = 0;
   if (lastK1 >= 0 && t - lastK1 < 0.045) delay = 0.045 - (t - lastK1);
@@ -257,7 +528,7 @@ export function snd(name, o = {}) {
   const spec = f(o); if (!spec) return null;
   if (A.hush && spec.cat !== 'ui') return null;             // 400 ms de silencio antes de la ruptura
   const pl = place(o);
-  const opt = { pan: pl.pan, gain: (pl.gain ?? 1) * (spec.gainMul || 1) * (o.gain || 1), fmul: spec.fmul || 1 };
+  const opt = { pan: spec.pan != null ? spec.pan : pl.pan, panRamp: spec.panRamp, gain: (pl.gain ?? 1) * (spec.gainMul || 1) * (o.gain || 1), fmul: spec.fmul || 1 };
   if (spec.burst && (o.n > 0 || spec.tail)) opt.join = burstV;   // una ráfaga entera cuenta como una voz
   if (spec.disparo && fijaV) { fade(fijaV, 2); fijaV = null; }  // corte del tono en 2 ms
   const v = voice(spec, opt);

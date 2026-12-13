@@ -1,13 +1,32 @@
 // HUD y pantallas en papel (DESIGN «Estados y pantallas», ART «Calle, letras»).
 // Todo se compone como página impresa: una sola tinta por estado sobre papel, filetes finos,
 // versalitas de palo seco para rótulos y redonda o cursiva de Times para lo que se lee.
-import { W, UI, CHAIN } from './config.js';
+import { W, UI, CHAIN, ECSTASY } from './config.js';
 import { world } from './world.js';
 import { view } from './view.js';
 import { joy, setButtons, pressedId } from './input.js';
 import { PALS, getCel, floors } from './art/cels.js';
 import { heatProgress } from './police.js';
 import { PI, rng, clamp01 } from './util.js';
+import { combatHUD } from './art/fx.js';
+import { S as ecstasy } from './ecstasy.js';
+import { drawHUD as roomHUD, transitioning } from './rooms.js'; // salas: cuota y salidas
+import { A } from './audio/engine.js';
+
+const DBG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug');
+function debugAudio(c, pal, y) {
+  if (!DBG) return;
+  const st = A.ctx ? A.ctx.state : 'none', ses = A.diag?.session || '-';
+  const s = `aud:${A.on ? 'on' : 'off'} ctx:${st} ses:${ses} ph:${world.phase}`;
+  const x = view.L + 10, f = 'bold 9px ' + SANS;
+  const col = pal === 'black' ? '#F6F1E3' : PALS[pal].dark;
+  const bg = pal === 'black' ? '#0B0A07' : PALS[pal].paper;
+  c.save();
+  const w = widthOf(f, s) + 8;
+  c.globalAlpha *= 0.78; box(c, x - 4, y - 9, w, 12, bg);
+  c.globalAlpha = 0.92; text(c, s, x, y, f, col, 'left');
+  c.restore();
+}
 
 // Fuentes del sistema con reservas deliberadas: Times/Arial en iOS y macOS; en Android, Linux y
 // Windows sin Times, las métricas compatibles (Liberation, Nimbus, Tinos/Arimo) antes que Noto.
@@ -45,6 +64,7 @@ function fit(style, size, s, maxW, spacing = 0) {
     const w = widthOf(pre + size + 'px ' + SERIF, s, spacing);
     const k = Math.min(1, maxW / w), px = Math.floor(size * k * 2) / 2;
     f = { font: pre + px + 'px ' + SERIF, px, spacing: spacing * k };
+    if (fits.size > 400) fits.clear();
     fits.set(key, f);
   }
   return f;
@@ -103,9 +123,10 @@ export function walkHUD(c, stress, skip) {
   text(c, 'TENSIÓN', L + 16, T + 24, 'bold 12px ' + SANS, p.dark, 'left', 0.6);
   const w = 160; box(c, L + 16, T + 33, w, 7, p.ink); box(c, L + 17, T + 34, w - 2, 5, p.paper); box(c, L + 16, T + 33, w * stress, 7, p.ink);
   if (skip) corner(c, p, 'skip', 'Saltar', UI.skip.w, UI.skip.h);
+  debugAudio(c, 0, view.H - view.B - 6);
 }
 export function hint(c, alpha) {
-  if (alpha <= 0) return;
+  if (alpha <= 0 || joy.active) return;
   const a = c.globalAlpha; c.globalAlpha = alpha;
   text(c, view.coarse ? 'Arrastra para caminar' : 'Arrastra con el ratón para caminar', W / 2, view.H * 0.69, 'italic 22px ' + SERIF, PALS[0].dark);
   c.globalAlpha = a;
@@ -113,11 +134,67 @@ export function hint(c, alpha) {
 
 // ── HUD de partida (rojo y huida) ──
 const lifeLabel = [];
-for (let i = 0; i <= 100; i++) lifeLabel.push('VIDA   ' + i);
+for (let i = 0; i <= 100; i++) lifeLabel.push('VIDA ' + i);
 let scoreN = -1, scoreS = '0', bonusN = -1, bonusS = '';
+// Barra de imprenta sin zona táctil. Llena en rojo y se vacía durante los cuatro segundos negros.
+function demonMeter(c, y, left, right, t = 0) {
+  const active = ecstasy.active, paper = '#F6F1E3', black = '#0B0A07', red = PALS[1].ink;
+  const u = clamp01(active ? 1 - ecstasy.t / ECSTASY.time : ecstasy.charge);
+  const warn = !active && u >= (ECSTASY.warnAt ?? 0.78);
+  const pulse = warn && !view.reduced && Math.floor(t * 10) % 2 === 1;
+  const label = warn ? 'DEMONIO · ¡VIENEN!' : 'DEMONIO';
+  const labelW = warn ? 124 : 90;
+  const x = active ? left : left + labelW + 2, width = right - x - (active ? 0 : 39);
+  const fill = active ? paper : pulse ? red : black;
+  const frame = active ? paper : warn ? (pulse ? red : black) : black;
+  box(c, 0, y - 1, W, 26, active ? black : paper);
+  if (!active) {
+    const lf = warn ? fit('bold', 13, label, labelW, 0.3) : { font: 'bold 15px ' + SERIF, spacing: 0.8 };
+    text(c, label, left, y + 16, lf.font, warn && pulse ? red : black, 'left', lf.spacing);
+    text(c, Math.floor(u * 100) + '%', right, y + 16, 'bold 11px ' + SANS, warn ? red : black, 'right');
+    if (warn) box(c, left, y + 20, labelW - 2, 2, pulse ? red : black);
+  }
+  box(c, x, y + 3, width, 16, frame);
+  box(c, x + 1.5, y + 4.5, width - 3, 13, active ? black : paper);
+  box(c, x + 2.5, y + 5.5, (width - 5) * u, 11, fill);
+  for (let i = 1; i < 20; i++) {
+    const dx = x + 2.5 + i * (width - 5) / 20;
+    box(c, dx, y + 5.5, 1, i % 5 ? 11 : 13, i / 20 <= u ? (active ? black : paper) : frame);
+  }
+}
+
 export function runHUD(c, pal, t, alpha = 1) {
   const p = PALS[pal], L = view.L, T = view.T, pl = world.player;
   const a0 = c.globalAlpha; c.globalAlpha = alpha;
+  if (scoreN !== world.score) { scoreN = world.score; scoreS = fmt(scoreN); }
+  const sf = fit('bold', 29, scoreS, 132).font;
+  if (world.phase === 'red' && ecstasy.active) {
+    const x0 = L + 16, x1 = 374 - view.R;
+    box(c, 0, 0, W, T + 70, '#0B0A07');
+    const bone = '#F6F1E3';
+    text(c, 'DEMONIO', L + 16, T + 32, 'bold 21px ' + SERIF, bone, 'left', 0.6);
+    text(c, scoreS, W / 2, T + 32, sf, bone);
+    text(c, ecstasy.kills + ' BAJAS', L + 16, T + 53, 'bold 11px ' + SANS, bone, 'left', 1);
+    text(c, Math.max(0, ECSTASY.time - ecstasy.t).toFixed(1) + ' s', W / 2, T + 53, 'italic 16px ' + SERIF, bone);
+    demonMeter(c, T + 69, x0, x1, t);
+    if (ecstasy.t < 0.72) {
+      const dt = ecstasy.t;
+      const y = view.H * (pl.y < view.H / 2 ? 0.72 : 0.33);
+      c.save();
+      c.globalAlpha *= clamp01((0.72 - dt) / 0.23);
+      c.translate(W / 2, y);
+      if (!view.reduced) c.rotate(-0.055);
+      box(c, -162, -41, 324, 76, '#0B0A07');
+      for (const dy of [-37, 30]) box(c, -157, dy, 314, 1, bone);
+      text(c, 'M O D O', 0, -21, 'bold 11px ' + SANS, bone, 'center', 2);
+      text(c, 'DEMONIO', 0, 21, fit('bold', 53, 'DEMONIO', 305, 1).font, bone, 'center', 1);
+      c.restore();
+    }
+    corner(c, { ink: bone, dark: bone }, 'pause', 'Pausa', UI.pause.w, UI.pause.h);
+    debugAudio(c, 'black', view.H - view.B - 8);
+    c.globalAlpha = a0;
+    return;
+  }
   band(c, p);
   // vida
   const life = Math.max(0, Math.min(100, Math.ceil(pl.life))), w = 104;
@@ -138,14 +215,14 @@ export function runHUD(c, pal, t, alpha = 1) {
     }
   }
   c.globalAlpha = alpha;
-  text(c, 'BUSCA', L + 84, T + 53, 'bold 8px ' + SANS, p.dark, 'left', 0.8);
+  text(c, 'BUSCA', L + 84, T + 53, 'bold 9px ' + SANS, p.dark, 'left', 0.6);
   // marcador, cadena
-  if (scoreN !== world.score) { scoreN = world.score; scoreS = fmt(scoreN); }
-  const sf = 'bold 29px ' + SERIF;
   text(c, scoreS, W / 2, T + 30, sf, p.dark);
   if (world.bonusT > 0 && world.phase === 'red') {
     if (bonusN !== world.bonus) { bonusN = world.bonus; bonusS = '+' + fmt(bonusN); }
-    text(c, bonusS, W / 2 + widthOf(sf, scoreS) / 2 + 6, T + 22, 'italic 16px ' + SERIF, p.ink, 'left');
+    const bx = W / 2 + widthOf(sf, scoreS) / 2 + 5;
+    const space = UI.corner.x - view.R - UI.pause.w / 2 - bx;
+    if (space > 24) text(c, bonusS, bx, T + 22, fit('italic', 16, bonusS, space).font, p.ink, 'left');
   }
   if (pal === 1) {
     const m = Math.min(CHAIN.maxMult, 1 + Math.floor(world.chain / CHAIN.per));
@@ -157,9 +234,13 @@ export function runHUD(c, pal, t, alpha = 1) {
   // regla de fase: LOCURA en rojo (parpadeo a 4 Hz bajo 0,25), TENSIÓN en la huida
   const x0 = L + 16, x1 = 374 - view.R, y = T + 64, v = pal === 1 ? world.madness : Math.min(1, world.flightT / 10);
   box(c, x0, y + 1, x1 - x0, 0.8, p.ink);
-  const blink = pal === 1 && world.madness < 0.25 && Math.floor(t * 8) % 2;
+  const blink = !view.reduced && pal === 1 && world.madness < 0.25 && Math.floor(t * 8) % 2;
   if (!blink) box(c, x0, y, (x1 - x0) * v, 3, p.dark);
-  text(c, pal === 1 ? 'LOCURA' : 'TENSIÓN', x1, T + 61, 'bold 8px ' + SANS, p.dark, 'right', 0.8);
+  text(c, pal === 1 ? 'LOCURA' : 'TENSIÓN', x1, T + 61, 'bold 9px ' + SANS, p.dark, 'right', 0.6);
+  if (world.phase === 'red' && !transitioning()) demonMeter(c, T + 69, x0, x1, t);
+  roomHUD(c, p, alpha, t); // salas (rooms.js): «SALA · bajas / cuota» o «SALIDAS ABIERTAS» sobre la regla
+  if (!transitioning() && (world.phase === 'red' || world.phase === 'flight')) combatHUD(c, pal, t);
+  debugAudio(c, pal, view.H - view.B - 24);
   c.globalAlpha = a0;
 }
 const MULT = ['×0', '×1', '×2', '×3', '×4', '×5'];
@@ -504,6 +585,7 @@ export function title(c, best, soundOn, t) {
   if (q >= SLAM.sound) stampIn(c, q, SLAM.sound, () => secondary(c, p, 'sound', soundOn ? 'Sonido · Sí' : 'Sonido · No'));
   // los botones se registran una sola vez aunque el doble registro los dibuje dos veces
   dedupe();
+  debugAudio(c, 0, H - view.B - 6);
 }
 function dedupe() { for (let i = btns.length - 1; i > 0; i--) if (btns.findIndex(b => b.id === btns[i].id) < i) btns.splice(i, 1); }
 function logo(c, lf, base, dx, dy, color, stroke) {
@@ -535,7 +617,20 @@ export function result(c, r) {
   const people = r.kills === 1 ? '1 persona' : fmt(r.kills) + ' personas';
   const line = r.agents ? people + ' · ' + fmt(r.agents) + ' de uniforme' : people;
   text(c, line, W / 2, 0.49 * H, fit('', 19, line, 300).font, p.dark);
-  text(c, 'Tiempo · ' + mmss(r.time), W / 2, 0.55 * H, '19px ' + SERIF, p.dark);
+  const rooms = r.rooms?.rooms || [];
+  text(c, 'Tiempo · ' + mmss(r.time), W / 2, (rooms.length > 1 ? 0.53 : 0.55) * H, '19px ' + SERIF, p.dark);
+  if (rooms.length > 1) {
+    for (let i = 0; i < rooms.length; i += 3) {
+      const row = rooms.slice(i, i + 3).map(x => x.short + ' ' + fmt(x.kills)).join('  ·  ');
+      const font = 'bold 10px ' + SANS;
+      const scale = Math.min(1, 298 / widthOf(font, row, 0.5));
+      c.save(); c.translate(W / 2, H * 0.56 + i * 5); c.scale(scale, 1);
+      text(c, row, 0, 0, font, p.ink, 'center', 0.5); c.restore();
+    }
+  }
+  const rankY = H - view.B - UI.primary.dy - UI.primary.h / 2 - 44;
+  box(c, W / 2 - 117, rankY - 21, 234, 42, p.paper);
+  secondary(c, p, 'ranking', 'Clasificación mundial', rankY);
   foot(c, p);
   primary(c, p, 'retry', 'Reintentar');
   secondary(c, p, 'home', 'Volver al inicio');

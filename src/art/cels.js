@@ -41,17 +41,49 @@ function compose(bare, k, p, cut = !k && p.hot) {
 }
 
 function build(k, p, pose) {
-  const z = Math.ceil(240 * scale[k] * DPR), m = 6 * DPR, n = z + 2 * m, f = z / 240;
+  const R = roomForms[k], sc = R ? R.scale : scale[k];   // figura de sala (k ≥ ROOM_K) o de la calle
+  const z = Math.ceil(240 * sc * DPR), m = 6 * DPR, n = z + 2 * m, f = z / 240;
   const a = sheet(n), c = a.getContext('2d');
-  c.setTransform(f, 0, 0, f, n / 2, n / 2); forms[k](c, p, pose);
+  c.setTransform(f, 0, 0, f, n / 2, n / 2); (R ? R.form : forms[k])(c, p, pose);
   const bare = printTone(a, p, ART.GS, 701);
-  const cell = { k, p, art: null, bare, clean: null, shadow: half(bare, p.ink), paper: half(bare, p.paper), n, s: n / DPR, f, foot: 120 * scale[k] * 0.74 };
+  a.width = a.height = 0; // el original en gris ya no hace falta
+  const cell = { k, p, art: null, bare, clean: null, shadow: half(bare, p.ink), paper: half(bare, p.paper), n, s: n / DPR, f, foot: 120 * sc * 0.74 };
   if (!k) cell.clean = bare; // el protagonista guarda la celda limpia para recomponer el empapado
   cell.art = compose(bare, k, p);
   if (!k && !p.hot) cell.cut = compose(bare, 0, p, true); // troquelado azul para la huida
+  if (R) { cell.bare = null; bare.width = bare.height = 0; roomStats.cels++; roomStats.bytes += n * n * 4 * 1.5; return cell; } // sala: sin celda limpia (render usa art)
   stats.cels++; stats.bytes += n * n * 4 * (1.5 + (cell.clean ? 1 : 0));
   return cell;
 }
+
+// ── Figuras de sala (rooms.js, docs/ROOMS.md): índices k ≥ ROOM_K que se hornean al entrar en la sala
+// (durante la ficha del barrido de página) y se liberan al salir. Mismo horneado que las de la calle:
+// 3 vistas × 3 pasos × 2 tintas = 18 celdas por figura, sin la celda limpia (render dibuja art).
+export const ROOM_K = 10;
+const roomForms = {};
+export const roomStats = { cels: 0, bytes: 0 };
+// def = { form(c, p, pose), scale }. Devuelve los trabajos de horneado (uno por celda).
+export function figureJobs(k, def) {
+  roomForms[k] = def;
+  for (const c of cels) c[k] = VIEWS.map(() => [null, null, null, null, null]);
+  const jobs = [];
+  for (let v = 0; v < 3; v++) for (let ps = 0; ps < 3; ps++) for (let pal = 0; pal < 2; pal++) jobs.push(() => { if (roomForms[k] === def) put(pal, k, v, ps); });
+  return jobs;
+}
+const zero = a => { if (a) a.width = a.height = 0; };
+export function freeFigure(k) {
+  if (k < ROOM_K) return;
+  for (const c of cels) {
+    const rows = c[k]; if (!rows) continue;
+    for (const row of rows) for (const cell of row) if (cell) {
+      roomStats.cels--; roomStats.bytes -= cell.n * cell.n * 4 * 1.5;
+      zero(cell.art); zero(cell.shadow); zero(cell.paper); zero(cell.bare);
+    }
+    c[k] = undefined;
+  }
+  delete roomForms[k];
+}
+export const figureReady = k => !!(cels[0][k] && cels[1][k] && cels[0][k].every(r => r[0] && r[1] && r[2]) && cels[1][k].every(r => r[0] && r[1] && r[2]));
 
 function put(pi_, k, v, pose) { cels[pi_][k][v][pose] = build(k, PALS[pi_], { view: VIEWS[v], ...POSES[pose] }); }
 
@@ -101,14 +133,18 @@ export function streetFit(H) {
   const s = Math.max(1, H / REF_H);
   return { s, ox: (W - W * s) / 2, oy: (H - REF_H * s) / 2 };
 }
-export function buildFloor(pal, H, dpr) {
+// draw(c, paleta) compone el fondo de la sala en su espacio de 390 × 844 (rooms.js); por defecto, la calle.
+export function buildFloor(pal, H, dpr, draw = street) {
   const a = sheet(W * dpr, H * dpr), c = a.getContext('2d'), fit = streetFit(H);
   c.fillStyle = PALS[pal].paper; c.fillRect(0, 0, a.width, a.height);
   c.setTransform(dpr * fit.s, 0, 0, dpr * fit.s, dpr * fit.ox, dpr * fit.oy);
-  street(c, PALS[pal]);
+  draw(c, PALS[pal]);
   c.resetTransform(); grain(c, a.width, a.height);
+  if (floors[pal] && floors[pal] !== a) floors[pal].width = floors[pal].height = 0; // liberar el anterior al instante
   floors[pal] = a; return a;
 }
+// Salas: al salir de una sala sus fondos se liberan antes de hornear los de la siguiente (nunca dos a la vez).
+export function freeFloors() { for (let i = 0; i < 2; i++) if (floors[i]) { floors[i].width = floors[i].height = 0; floors[i] = null; } }
 
 // ── Vehículos: coche patrulla y tanqueta horneados por tinta (ART «Policía: marcas de aviso») ──
 export const props = [{}, {}];

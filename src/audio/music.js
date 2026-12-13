@@ -1,35 +1,70 @@
-// Música por estado (AUDIO §3) y lechos persistentes (tráfico, latido, sirenas, coro, matanza, pitido).
+// Música por estado (AUDIO §3) y lechos persistentes (tráfico, latido, sirenas, coro, matanza, pitido, salas).
 // Todo lo que tiene que caer a compás se programa en el reloj de audio; setTimeout sólo para trabajo sin sonido.
-import { A, now, onContext, gain, filter, setQ, voice, killAll, fade, MASTER, suspendAfter, pan as panOf } from './engine.js';
+// Ampliación 2: el rojo es una escalera de cinco escalones (3.4) sobre los dos bucles CC0 (metal_160 y metal_200)
+// más capas originales sintetizadas a compás (subgrave, doble bombo, octava fuzz, palm-mute en Mi frigio, plato
+// industrial china y realimentación disonante) que suben con bajas, tiempo en rojo, poderes, salas y bestiales.
+import { A, now, onContext, gain, filter, setQ, voice, killAll, fade, MASTER, suspendAfter, setPaused, tagPause, resumeAudio } from './engine.js';
 import { world } from '../world.js';
 import { snd, presences, recentKills, resetKills, recipes } from './sfx.js';
 
-const FILES = { noc: 'assets/audio/chopin_nocturno_op9_n2.m4a', m160: 'assets/audio/metal_160.m4a', m200: 'assets/audio/metal_200.m4a' };
-const LOOP = { m160: 96, m200: 108 }, BEAT = { m160: 0.375, m200: 0.3 };
-const tracks = { noc: {}, m160: {}, m200: {} }; // {bytes, buf, failed, retried, loopStart, decoding, fetching}
+// ── Pistas CC0 (§1): escalera de cinco bucles CC0 reales + afinación medida para las capas sintetizadas ──
+const NOC = 'assets/audio/chopin_nocturno_op9_n2.m4a';
+// Escalera del rojo en 5 escalones progresivamente más pesados (160 → 190 → 200 → 206 → 226 BPM).
+// root/fifth/b2/tritone/shriek afinan el riff palm-mute y la realimentación a la tonalidad medida de cada bucle.
+export const TIERS = [
+  { name: 'crudo',    key: 'm160', track: 'm160', file: 'assets/audio/metal_160.m4a', bpm: 160, bars: 64, root: 82.41, fifth: 123.47, b2: 87.31, b5: 116.54, shriek: [329.63, 466.16] }, // «Heavy Dungeon», MintoDog (Mi)
+  { name: 'pesado',   key: 'm190', track: 'm190', file: 'assets/audio/metal_190.m4a', bpm: 190, bars: 64, root: 65.41, fifth: 98.00,  b2: 69.30, b5: 92.50,  shriek: [261.63, 369.99] }, // «Heavy Battle 1», MintoDog (Do)
+  { name: 'thrash',   key: 'm200', track: 'm200', file: 'assets/audio/metal_200.m4a', bpm: 200, bars: 90, root: 82.41, fifth: 123.47, b2: 87.31, b5: 116.54, shriek: [329.63, 466.16] }, // «Heavy Boss Battle 1», MintoDog (Mi)
+  { name: 'brutal',   key: 'm206', track: 'm206', file: 'assets/audio/metal_206.m4a', bpm: 206, bars: 40, root: 82.41, fifth: 123.47, b2: 87.31, b5: 116.54, shriek: [329.63, 466.16] }, // «Boss Battle #7 (Metal)», nene (Mi)
+  { name: 'infierno', key: 'm226', track: 'm226', file: 'assets/audio/metal_226.m4a', bpm: 226, bars: 40, root: 82.41, fifth: 123.47, b2: 87.31, b5: 116.54, shriek: [329.63, 466.16] }, // «Boss Battle #9 [Metal]», nene (Mi)
+].map((T, i) => ({ ...T, i, beat: 60 / T.bpm, bar: 240 / T.bpm, loop: T.bars * 240 / T.bpm }));
+const TIER = Object.fromEntries(TIERS.map(T => [T.key, T]));
+const FILES = { noc: NOC, ...Object.fromEntries(TIERS.map(T => [T.key, T.file])) };
+const STARTUP = ['noc', 'm160', 'm190'];          // descarga inicial en serie (§2.5); el resto bajo demanda jugando
+const tracks = Object.fromEntries(Object.keys(FILES).map(k => [k, {}])); // {bytes, buf, failed, retried, loopStart, decoding, fetching}
 const c = x => Math.max(0, Math.min(1, x));
 const db = x => 10 ** (x / 20);
 
-// ── Carga (§2.5): bytes al arrancar si el sonido está encendido, descodificación al crear el contexto ──
-export async function preload() {
-  if (!A.on) return;
-  for (const k of ['noc', 'm160', 'm200']) {
-    const T = tracks[k];
-    if (T.bytes || T.buf || T.fetching || T.failed) continue;
-    T.fetching = true;
+// ── Escalada (3.4): puntos = bajas + segundos en rojo / 3 + poderes + salas + ataques bestiales; la busca pone suelo ──
+export const ESC = { th: [0, 25, 65, 120, 200], top: 290, kill: 1, redSec: 1 / 3, room: 12, revisit: 4, bestial: 15, power: 8, heatFloor: [0, 0, 1, 2, 3, 4] };
+const E = { pts: 0, redT: 0, bonus: 0, rooms: new Set(), bestial: 0, powers: 0, tier: 0, u: 0, at: [0, 0, 0, 0, 0] };
+function escReset() { Object.assign(E, { pts: 0, redT: 0, bonus: 0, bestial: 0, powers: 0, tier: 0, u: 0, at: [0, 0, 0, 0, 0] }); E.rooms = new Set(['calle']); }
+escReset();
+function escUpdate(dt) {
+  if (M.mode === 'red' && !M.ext) E.redT += dt;
+  E.pts = (world.kills || 0) * ESC.kill + E.redT * ESC.redSec + E.bonus;
+  let k = 0; while (k < 4 && E.pts >= ESC.th[k + 1]) k++;
+  const tier = Math.max(E.tier, k, ESC.heatFloor[Math.max(0, Math.min(5, world.level | 0))]);
+  if (tier > E.tier) { for (let i = E.tier + 1; i <= tier; i++) E.at[i] = now(); E.tier = tier; policy(); }
+  E.u = c(tier < 4 ? (E.pts - ESC.th[tier]) / (ESC.th[tier + 1] - ESC.th[tier]) : (E.pts - ESC.th[4]) / (ESC.top - ESC.th[4]));
+}
+// Avance dentro del escalón que suena: si ya se ganó otro más alto y aún no ha entrado, el que suena va al máximo.
+const uPlay = () => (E.tier > M.playTier ? 1 : E.u);
+
+// ── Carga (§2.5): descarga en serie, descodificación de una en una, y sólo de lo que hace falta ──
+let fetchChain = Promise.resolve(), decChain = Promise.resolve();
+function fetchTrack(k) {
+  const T = tracks[k];
+  if (!A.on || T.bytes || T.buf || T.fetching || T.failed) return fetchChain;
+  T.fetching = true;
+  fetchChain = fetchChain.then(async () => {
     try { const r = await fetch(FILES[k]); if (!r.ok) throw new Error(r.status); T.bytes = await r.arrayBuffer(); }
     catch (e) { T.failed = true; }
     T.fetching = false;
-    if (A.ctx) decodeQueue();
-  }
+    if (A.ctx) policy();
+  });
+  return fetchChain;
 }
+export function preload(keys = STARTUP) { if (!A.on) return Promise.resolve(); for (const k of keys) fetchTrack(k); return fetchChain; }
 function decode(k) {
   const T = tracks[k];
-  if (T.buf || T.decoding || !T.bytes || !A.ctx) return Promise.resolve(T.buf);
-  T.decoding = true;
-  return new Promise(res => { try { A.ctx.decodeAudioData(T.bytes.slice(0), b => res(b), () => res(null)); } catch (e) { res(null); } }).then(b => {
-    T.decoding = false;
+  if (T.buf || !T.bytes || !A.ctx) return Promise.resolve(T.buf);
+  if (T.decoding) return T.decoding;
+  T.drop = false;
+  T.decoding = new Promise(res => { try { A.ctx.decodeAudioData(T.bytes.slice(0), b => res(b), () => res(null)); } catch (e) { res(null); } }).then(b => {
+    T.decoding = null;
     if (!b) { T.failed = true; return null; }
+    if (T.drop) { T.drop = false; return null; }      // dejó de hacer falta mientras se descodificaba
     if (k !== 'noc') {
       if (navigator.deviceMemory && navigator.deviceMemory <= 2 && b.numberOfChannels > 1) { // memoria reducida: mono
         const m = A.ctx.createBuffer(1, b.length, b.sampleRate), L = b.getChannelData(0), R = b.getChannelData(1), d = m.getChannelData(0);
@@ -41,23 +76,50 @@ function decode(k) {
       let ls = 0.1; for (let i = 0; i < lim; i++) if (Math.abs(d[i]) > 0.02) { ls = i / b.sampleRate; break; }
       T.loopStart = ls;
     }
-    T.buf = b; T.bytes = null; // los bytes ya no hacen falta
+    T.buf = b;   // los bytes se conservan (≈ 1 MB por pista) para volver a descodificar si se suelta
     return b;
   });
+  return T.decoding;
 }
-async function decodeQueue() { await decode('noc'); await decode('m160'); if (world.level >= 2) await decode('m200'); }
-onContext(() => { decodeQueue(); });
+const queueDecode = k => { const T = tracks[k]; if (T.buf || T.decoding || T.queued || !T.bytes) return; T.queued = true; decChain = decChain.then(() => { T.queued = false; return decode(k); }).then(() => policy(true)); };
+// Soltar el búfer descodificado (el contexto ya no lo referencia: ninguna fuente lo usa ni lo va a usar).
+function free(k) { const T = tracks[k]; if (T.decoding) T.drop = true; if (T.buf) { T.buf = null; M.freed++; } }
+// Qué tiene que estar descodificado ahora mismo (§1, «Memoria»).
+function policy(fromDecode = false) {
+  if (!A.ctx || !A.on) return;
+  const keep = new Set(['noc']);
+  if (!M.inRun) keep.add('m160');
+  else {
+    const pt = M.playTier, et = Math.max(E.tier, pt);
+    keep.add(TIERS[pt].track); keep.add(TIERS[et].track);
+    if (et < 4) keep.add(TIERS[et + 1].track);
+    if (M.next) keep.add(M.next.key);
+    if (M.oldKeep && now() < M.oldKeep.until) keep.add(M.oldKeep.key);
+    if (M.fallbackOn) keep.add('m160');
+  }
+  for (const k of keep) { fetchTrack(k); if (tracks[k].bytes && !tracks[k].buf) queueDecode(k); }
+  for (const k of Object.keys(tracks)) if (!keep.has(k) && (tracks[k].buf || tracks[k].decoding)) free(k);
+  if (!fromDecode) return;
+}
+onContext(() => { policy(); });
 // Un fallo se reintenta una sola vez en el siguiente «Empezar» o «Reintentar».
 function retryFailed() {
-  let any = false;
-  for (const k of Object.keys(tracks)) { const T = tracks[k]; if (T.failed && !T.retried) { T.failed = false; T.retried = true; any = true; } }
-  if (any) preload().then(() => { if (A.ctx) decodeQueue(); });
+  for (const k of Object.keys(tracks)) { const T = tracks[k]; if (T.failed && !T.retried) { T.failed = false; T.retried = true; } }
+  if (A.ctx) policy();
 }
-export const trackState = () => Object.fromEntries(Object.entries(tracks).map(([k, T]) => [k, { decoded: !!T.buf, failed: !!T.failed, loopStart: T.loopStart, duration: T.buf ? T.buf.duration : 0, channels: T.buf ? T.buf.numberOfChannels : 0 }]));
+export const trackState = () => Object.fromEntries(Object.entries(tracks).map(([k, T]) => [k, { decoded: !!T.buf, fetched: !!T.bytes, failed: !!T.failed, loopStart: T.loopStart, duration: T.buf ? T.buf.duration : 0, channels: T.buf ? T.buf.numberOfChannels : 0 }]));
+// Memoria de los búferes descodificados (coma flotante de 32 bit).
+export function memory() {
+  let total = 0; const by = {};
+  for (const [k, T] of Object.entries(tracks)) if (T.buf) { const b = T.buf.length * T.buf.numberOfChannels * 4; by[k] = +(b / 1048576).toFixed(1); total += b; }
+  let bytes = 0; for (const T of Object.values(tracks)) if (T.bytes) bytes += T.bytes.byteLength;
+  return { decodedMB: +(total / 1048576).toFixed(1), byTrack: by, compressedMB: +(bytes / 1048576).toFixed(2), freed: M.freed };
+}
 
 // ── Estado ──
-const M = { noc: null, nocPos: 0, nocCut: 0, nocWait: 0, nocT: 0, metal: null, metalKey: null, tM: 0, mode: 'off', stress: 0, beds: {}, hb: 0,
-  fallbackOn: false, fallbackUntil: Infinity, walkEv: {}, beats: [], steps: new Map(), lpRest: 20000, slamHold: 0 };
+const M = { noc: null, nocPos: 0, nocCut: 0, nocWait: 0, nocT: 0, metal: null, metalKey: null, tM: 0, P: 0.375, mode: 'off', stress: 0, beds: {}, hb: 0,
+  fallbackOn: false, fallbackUntil: Infinity, walkEv: {}, steps: new Map(), lpRest: 20000, slamHold: 0,
+  playTier: 0, inRun: false, next: null, oldKeep: null, freed: 0, ext: null, frz: null, room: 'calle', roomNext: {}, freeAt: 0 };
 
 // ── Nocturno con su cadena de degradación (3.2) ──
 function nocChain() {
@@ -250,14 +312,20 @@ function scheduleBeats() {
     if (M.hb < t) M.hb = t + 0.02;
     while (M.hb < horizon) { beat(M.hb, g); M.hb += period; }
   } else if (M.mode === 'red') {
-    const key = M.metalKey || 'm160', P = BEAT[key], every = world.frenzy ? 1 : 2;
-    const k0 = Math.max(0, Math.ceil((Math.max(t, M.hb) - M.tM) / P - 1e-6));
-    for (let k = k0; M.tM + k * P < horizon; k++) {
-      const bt = M.tM + k * P; if (bt < t - 0.002 || bt <= M.hb + 1e-4) continue;
-      if (world.frenzy) pump(bt);
-      if (k % every === 0) beat(bt, (world.frenzy ? 0.45 : 0.3) * low, 1, false, P < 0.32 && world.frenzy ? 0.12 : 0.15);
-      if (M.fallbackOn && bt < M.fallbackUntil) fallbackBeat(bt);
-      M.hb = bt;
+    if (M.frz) return;                                   // tiempo parado (Hostia): ni latido ni capas
+    if (M.ext) { extBeats(t, horizon); return; }          // éxtasis: rejilla a media velocidad
+    const segs = [{ t0: M.tM, P: M.P, until: M.next && M.next.chain ? M.next.tC : Infinity, chain: M.metal }];
+    if (M.next && M.next.chain) segs.push({ t0: M.next.tC, P: M.next.P, until: Infinity, chain: M.next.chain });
+    for (const g of segs) {
+      const from = Math.max(t, M.hb + 1e-4);
+      for (let k = Math.max(0, Math.ceil((from - g.t0) / g.P - 1e-6)); g.t0 + k * g.P < Math.min(horizon, g.until - 1e-4); k++) {
+        const bt = g.t0 + k * g.P; if (bt < t - 0.002 || bt <= M.hb + 1e-4) continue;
+        if (world.frenzy) pump(bt);
+        if (k % (world.frenzy ? 1 : 2) === 0) beat(bt, (world.frenzy ? 0.45 : 0.3) * low, 1, false, g.P < 0.32 && world.frenzy ? 0.12 : 0.15);
+        if (M.fallbackOn && bt < M.fallbackUntil) fallbackBeat(bt);
+        if (g.chain) layerBeat(g.chain, k, bt, g.P);
+        M.hb = bt;
+      }
     }
   }
 }
@@ -285,33 +353,129 @@ function otherSteps() {
   for (const e of M.steps.keys()) if (!seen.has(e)) M.steps.delete(e);
 }
 
-// ── Metal (3.4) ──
+// ── Metal (3.4): bucles CC0 (Mi menor/frigio) + capas originales sintetizadas a compás ──
 const SAT_POST = 0.12, SAT_DRY = 0.5;
-// musGanancia por busca (medido: ver AUDIO 5.1), estante bajo dB, estante alto dB, envío de suciedad.
-const LEVELS = [[1.20, 0, -3, 0], [1.25, 0, -1.5, 0], [1.30, 1, 0, 0.10], [1.36, 2, 1.5, 0.18], [1.40, 2, 2, 0.22], [1.45, 3, 3, 0.30]];
-function metalChain(key, when, level) {
-  const ctx = A.ctx, T = tracks[key], s = ctx.createBufferSource(); s.buffer = T.buf; s.loop = true;
-  s.loopStart = T.loopStart; s.loopEnd = T.loopStart + LOOP[key];
-  const t = now(), ls = filter('ls', 90, 0.7, t), hs = filter('hs', 5000, 0.7, t), lp = filter('lp', M.lpRest, 0.7, t), hp = filter('hp', 20, 0.7, t), pk = filter('pk', 2400, 0.8, t);
+// Mezcla del escalón (en u = 0): musGanancia, estante bajo dB, estante alto dB, envío de suciedad. u = 1 suma UMIX.
+// El escalón 0 en u = 0 es exactamente la entrada del rojo de antes (busca 0).
+const MIX = [[1.20, 0, -3, 0], [1.25, 1, -1, 0.08], [1.32, 2, 0.5, 0.16], [1.38, 2.5, 1.5, 0.22], [1.44, 3, 3, 0.30]];
+const UMIX = { g: 0.05, lo: 1.8, hi: 1.5, sat: 0.10 };
+function mixFor(tier, u, fr) {
+  const [g, lo, hi, sat] = MIX[tier];
+  return { g: g * (1 + UMIX.g * u) * (fr ? 1.12 : 1), lo: lo + UMIX.lo * u, hi: hi + UMIX.hi * u + (fr ? 3 : 0), sat: sat + UMIX.sat * u + (fr ? 0.25 : 0) };
+}
+// Capas sintéticas originales a compás (3.4):
+//   sub:    golpes de subgrave (1 = pulso 1, 2 = pulsos 1 y 3).
+//   dk:     doble bombo en semicorcheas (1 = pulso 4 cada 2 compases, 2 = pulso 4 cada compás, 3 = pulsos 3 y 4, 4 = continuo).
+//   fz:     drone de octava sobre los graves de la propia pista (0–1).
+//   chug:   riff palm-mute distorsionado en Mi frigio/menor (1 = pulsos 1 y 3, 2 = galope en corcheas, 3 = corcheas agresivas con acento frigio/tritono).
+//   cym:    plato industrial china/trash sintetizado (1 = pulsos 1 y 3, 2 = cada pulso).
+//   shriek: realimentación armónica disonante Mi4/Si♭4 en el compás 1 (0–1).
+export function layersFor(tier, u) {
+  switch (tier) {
+    case 0: return { sub: u >= 0.5 ? 1 : 0, dk: u >= 0.75 ? 1 : 0, fz: 0, chug: 0, cym: 0, shriek: 0 };
+    case 1: return { sub: 1, dk: u >= 0.7 ? 2 : 1, fz: 0.35 + 0.2 * u, chug: 1, cym: 0, shriek: 0 };
+    case 2: return { sub: 2, dk: u >= 0.65 ? 3 : 2, fz: 0.55 + 0.25 * u, chug: 2, cym: 1, shriek: 0 };
+    case 3: return { sub: 2, dk: 3, fz: 0.75 + 0.2 * u, chug: u >= 0.5 ? 3 : 2, cym: 2, shriek: 0.35 + 0.25 * u };
+    default: return { sub: 2, dk: u >= 0.35 ? 4 : 3, fz: 1, chug: 3, cym: 2, shriek: 0.7 + 0.3 * u };
+  }
+}
+// Picos de las capas originales antes de musGanancia (calibrados para no tapar bajas ni disparar el limitador).
+export const LAY = { kick: 0.19, click: 0.055, sub: 0.34, fz: 0.15, chug: 0.14, cym: 0.085, shriek: 0.055 };
+function metalChain(key, when, tier, pos = 0) {
+  const ctx = A.ctx, T = tracks[key], I = TIER[key], s = ctx.createBufferSource(); s.buffer = T.buf; s.loop = true;
+  s.loopStart = T.loopStart; s.loopEnd = T.loopStart + I.loop;
+  const t = now(), sum = gain(1), ls = filter('ls', 90, 0.7, t), hs = filter('hs', 5000, 0.7, t), pk = filter('pk', 2400, 0.8, t), lp = filter('lp', M.lpRest, 0.7, t), hp = filter('hp', 20, 0.7, t);
   pk.gain.value = 0;   // «bolsillo»: se abre en cada baja para que K1–K4 no queden enmascarados (5.2)
   // Envío de suciedad compensado: el camino saturado sale a la sonoridad del seco (post 0,12) y el seco cede la mitad
-  // del envío, así el nivel de busca sube suciedad sin subir 6–9 dB de sonoridad (medido; ver AUDIO 3.4).
+  // del envío, así el escalón sube suciedad sin subir 6–9 dB de sonoridad (medido; ver AUDIO 3.4).
   const dry = gain(1), drive = gain(3), sh = ctx.createWaveShaper(), post = gain(SAT_POST), send = gain(0), out = gain(1, A.nodes.mus);
   sh.curve = A.curves.sucia;
-  s.connect(ls); ls.connect(hs); hs.connect(pk); pk.connect(lp); lp.connect(hp); hp.connect(dry); hp.connect(drive); drive.connect(sh); sh.connect(post); post.connect(send);
+  s.connect(sum); sum.connect(ls); ls.connect(hs); hs.connect(pk); pk.connect(lp); lp.connect(hp); hp.connect(dry); hp.connect(drive); drive.connect(sh); sh.connect(post); post.connect(send);
   dry.connect(out); send.connect(out);
-  // Valores del nivel desde el primer instante (nada de temporizadores).
-  const [, lo, hi, sat] = LEVELS[Math.max(0, Math.min(5, level))];
-  ls.gain.value = lo; hs.gain.value = hi; send.gain.value = sat; dry.gain.value = 1 - SAT_DRY * sat;
-  s.start(when, T.loopStart);
+  // 1. Drone de octava: los graves de la propia pista (PB 200 Hz) rectificados en onda completa (octava arriba) y
+  // saturados. Sigue al bajo, así que siempre está en el tono y a compás de la pista que suena.
+  const fLp = filter('lp', 200, 0.7, t), rect = ctx.createWaveShaper(), fHp = filter('hp', 110, 0.7, t), fDrv = gain(6), fSh = ctx.createWaveShaper(), fLp2 = filter('lp', 2400, 0.7, t), fz = gain(0);
+  rect.curve = A.curves.rect; fSh.curve = A.curves.rota;
+  s.connect(fLp); fLp.connect(rect); rect.connect(fHp); fHp.connect(fDrv); fDrv.connect(fSh); fSh.connect(fLp2); fLp2.connect(fz); fz.connect(sum);
+  // 2. Doble bombo y subgrave: osciladores permanentes con una envolvente por golpe (ningún nodo nuevo por golpe).
+  const kO = ctx.createOscillator(), kE = gain(0); kO.frequency.value = 50; kO.connect(kE); kE.connect(sum);
+  const kN = ctx.createBufferSource(); kN.buffer = A.noise.B; kN.loop = true; const kF = filter('hp', 2500, 0.7, t), kNE = gain(0); kN.connect(kF); kF.connect(kNE); kNE.connect(sum);
+  const sO = ctx.createOscillator(), sE = gain(0), sSh = ctx.createWaveShaper(); sO.frequency.value = 40; sSh.curve = A.curves.suave; sO.connect(sE); sE.connect(sSh); sSh.connect(sum);
+  // 3. Riff palm-mute afinado a la tonalidad medida de la pista (Mi o Do frigio/menor): quinta saturada y filtrada.
+  const cO1 = ctx.createOscillator(), cO2 = ctx.createOscillator(), cMix = gain(0.6), cSh = ctx.createWaveShaper(), cF = filter('lp', 420, 1.8, t), cE = gain(0);
+  cO1.type = 'sawtooth'; cO2.type = 'sawtooth'; cO1.frequency.value = I.root; cO2.frequency.value = I.fifth; cSh.curve = A.curves.rota;
+  cO1.connect(cMix); cO2.connect(cMix); cMix.connect(cSh); cSh.connect(cF); cF.connect(cE); cE.connect(sum);
+  // 4. Plato china/trash industrial: ruido filtrado en banda + dos cuadradas inarmónicas agudas.
+  const cyN = ctx.createBufferSource(); cyN.buffer = A.noise.B; cyN.loop = true;
+  const cyO1 = ctx.createOscillator(), cyO2 = ctx.createOscillator(); cyO1.type = 'square'; cyO2.type = 'square'; cyO1.frequency.value = 587; cyO2.frequency.value = 841;
+  const cyNF = filter('bp', 5400, 1.6, t), cyOH = filter('hp', 2800, 0.7, t), cyOG = gain(0.28), cyE = gain(0);
+  cyN.connect(cyNF); cyNF.connect(cyE); cyO1.connect(cyOH); cyO2.connect(cyOH); cyOH.connect(cyOG); cyOG.connect(cyE); cyE.connect(sum);
+  // 5. Realimentación armónica disonante (tónica + tritono de la pista): respira en el inicio de compás en escalones 3–4.
+  const shO1 = ctx.createOscillator(), shO2 = ctx.createOscillator(), shMix = gain(0.5), shW = ctx.createWaveShaper(), shF = filter('bp', 1400, 2.2, t), shE = gain(0);
+  shO1.type = 'sawtooth'; shO2.type = 'sawtooth'; shO1.frequency.value = I.shriek[0]; shO2.frequency.value = I.shriek[1]; shO2.detune.value = 7; shW.curve = A.curves.sucia;
+  shO1.connect(shMix); shO2.connect(shMix); shMix.connect(shW); shW.connect(shF); shF.connect(shE); shE.connect(sum);
+
+  const u = E.tier > tier ? 1 : E.u, P = mixFor(tier, u, world.frenzy), L = layersFor(tier, u);
+  ls.gain.value = P.lo; hs.gain.value = P.hi; send.gain.value = P.sat; dry.gain.value = 1 - SAT_DRY * P.sat; fz.gain.value = LAY.fz * L.fz;
+  const srcs = [s, kO, kN, sO, cO1, cO2, cyN, cyO1, cyO2, shO1, shO2];
+  s.start(when, T.loopStart + pos);
+  for (const x of srcs.slice(1)) { if (x === kN || x === cyN) x.start(when, Math.random() * 1.5); else x.start(when); }
   s.onended = () => { try { out.disconnect(); } catch (e) { /* */ } };
-  return { s, ls, hs, pk, lp, hp, send, dry, out, key };
+  return { s, srcs, sum, ls, hs, pk, lp, hp, send, dry, out, fz, kO, kE, kNE, sO, sE, cO1, cO2, cF, cE, cyE, shE, key, tier, t0: when, pos0: pos, lv: L, uApplied: u, fillFrom: Infinity };
 }
-function applyLevel(L, ramp = 0.4) {
-  const m = M.metal, t = now(), [g, lo, hi, sat] = LEVELS[Math.max(0, Math.min(5, L))], fr = world.frenzy, tc = ramp / 3;
-  A.nodes.mus.gain.setTargetAtTime(g * (fr ? 1.12 : 1), t, tc);
-  if (!m) return;
-  m.ls.gain.setTargetAtTime(lo, t, tc); m.hs.gain.setTargetAtTime(hi + (fr ? 3 : 0), t, tc); const sd = sat + (fr ? 0.25 : 0); m.send.gain.setTargetAtTime(sd, t, tc); m.dry.gain.setTargetAtTime(1 - SAT_DRY * sd, t, tc);
+function stopChain(m, at) { for (const x of m.srcs) { try { x.stop(at); } catch (e) { /* */ } } }
+// Golpes de las capas: sólo automatizan parámetros (setTargetAtTime parte del valor que haya: sin saltos ni clics).
+function kickHit(m, t, p) {
+  const f = m.kO.frequency; f.setValueAtTime(160, t); f.setTargetAtTime(46, t, 0.011);
+  m.kE.gain.setTargetAtTime(p, t, 0.0006); m.kE.gain.setTargetAtTime(0, t + 0.004, 0.022);
+  m.kNE.gain.setTargetAtTime(p * LAY.click / LAY.kick, t, 0.0002); m.kNE.gain.setTargetAtTime(0, t + 0.0015, 0.004);
+}
+function subHit(m, t, p) {
+  const f = m.sO.frequency; f.setValueAtTime(64, t); f.setTargetAtTime(30, t, 0.07);
+  m.sE.gain.setTargetAtTime(p, t, 0.002); m.sE.gain.setTargetAtTime(0, t + 0.05, 0.1);
+}
+function chugHit(m, t, p, f1 = 82.41, f2 = 123.47, dur = 0.055) {
+  m.cO1.frequency.setValueAtTime(f1, t); m.cO2.frequency.setValueAtTime(f2, t);
+  m.cF.frequency.setValueAtTime(1750, t); m.cF.frequency.setTargetAtTime(380, t + 0.004, 0.028);
+  m.cE.gain.setTargetAtTime(p, t, 0.0012); m.cE.gain.setTargetAtTime(0, t + dur, 0.022);
+}
+function cymHit(m, t, p, dur = 0.04) {
+  m.cyE.gain.setTargetAtTime(p, t, 0.0008); m.cyE.gain.setTargetAtTime(0, t + dur, 0.055);
+}
+function shriekSwell(m, t, p, beat) {
+  m.shE.gain.setTargetAtTime(p, t, beat * 0.6); m.shE.gain.setTargetAtTime(0, t + beat * 1.6, beat * 0.8);
+}
+// Un pulso de la rejilla de la pista: capas originales que tocan en él (el patrón se fija en cada compás).
+function layerBeat(m, k, bt, P) {
+  const inBar = k % 4, bar = Math.floor(k / 4);
+  if (inBar === 0) m.lv = layersFor(m.tier, m.tier < E.tier ? 1 : E.u);
+  if (bt >= m.fillFrom - 1e-4) return;                   // el relleno de la transición sustituye a las capas
+  const L = m.lv, u = m.tier < E.tier ? 1 : E.u;
+  if ((L.sub >= 1 && inBar === 0) || (L.sub >= 2 && inBar === 2)) subHit(m, bt, LAY.sub * (0.75 + 0.25 * u));
+  const roll = L.dk === 4 || (L.dk === 3 && inBar >= 2) || (L.dk === 2 && inBar === 3) || (L.dk === 1 && inBar === 3 && bar % 2 === 1);
+  if (roll) for (let j = 0; j < 4; j++) kickHit(m, bt + j * P / 4, LAY.kick * (j === 0 ? 1 : 0.82 + 0.06 * j));
+  if (L.chug >= 1) {
+    const I = TIER[m.key], g = LAY.chug * (0.8 + 0.2 * u);
+    const phryg = inBar === 3 && bar % 2 === 1;
+    if (L.chug === 1 && (inBar === 0 || inBar === 2)) chugHit(m, bt, g, I.root, I.fifth, 0.065);
+    else if (L.chug === 2) {
+      if (inBar === 0 || inBar === 2) { chugHit(m, bt, g, I.root, I.fifth, 0.05); chugHit(m, bt + P / 2, g * 0.82, I.root, I.fifth, 0.045); }
+      else if (inBar === 3) chugHit(m, bt + P / 2, g * 0.9, phryg ? I.b2 : I.root, phryg ? I.b2 * 1.5 : I.fifth, 0.05);
+    } else if (L.chug >= 3) {
+      const f1 = phryg ? I.b2 : I.root, f2 = phryg ? (m.tier >= 4 ? I.b5 : I.b2 * 1.5) : I.fifth;
+      chugHit(m, bt, g, f1, f2, 0.042); chugHit(m, bt + P / 2, g * 0.85, f1, f2, 0.038);
+    }
+  }
+  if ((L.cym === 1 && (inBar === 0 || inBar === 2)) || L.cym >= 2) cymHit(m, bt, LAY.cym * (inBar === 0 ? 1 : 0.78), inBar === 0 ? 0.055 : 0.032);
+  if (L.shriek > 0 && inBar === 0 && bar % 2 === 0) shriekSwell(m, bt, LAY.shriek * L.shriek, P);
+}
+function applyMix(ramp = 0.4, at = null) {
+  const m = M.metal; if (!m || !A.ctx) return;
+  const t = at ?? now(), tc = Math.max(0.005, ramp / 3), u = uPlay(), P = mixFor(m.tier, u, world.frenzy), L = layersFor(m.tier, u);
+  A.nodes.mus.gain.setTargetAtTime(P.g, t, tc);
+  m.ls.gain.setTargetAtTime(P.lo, t, tc); m.hs.gain.setTargetAtTime(P.hi, t, tc); m.send.gain.setTargetAtTime(P.sat, t, tc); m.dry.gain.setTargetAtTime(1 - SAT_DRY * P.sat, t, tc);
+  m.fz.gain.setTargetAtTime(LAY.fz * L.fz, t, Math.max(tc, 0.25));
+  m.uApplied = u;
 }
 const restLP = () => { const pl = world.player; return pl && pl.life <= 15 ? 3500 : pl && pl.lowLife ? 6000 : 20000; };
 // Barrido de `pasoBajoEstado` hasta f en `down` s, mantener `hold`, reabrir exponencial en `back` s hasta el reposo.
@@ -323,17 +487,303 @@ function lpSweep(f, down, hold, back) {
 }
 function tapeStop(node, t0, tc, endT, lpFrom) {
   if (!node) return;
-  const r = node.s.playbackRate; r.cancelScheduledValues(t0); r.setValueAtTime(node.rate || 1, t0); r.setTargetAtTime(0.05, t0, tc);
+  if (node.s && node.s.playbackRate) { const r = node.s.playbackRate; r.cancelScheduledValues(t0); r.setValueAtTime(node.rate || 1, t0); r.setTargetAtTime(0.05, t0, tc); }
+  else if (node.s && node.s.frequency) { const r = node.s.frequency; r.cancelScheduledValues(t0); r.setValueAtTime(r.value, t0); r.setTargetAtTime(15, t0, tc); }
   const p = node.lp.frequency; p.cancelScheduledValues(t0); p.setValueAtTime(lpFrom, t0); p.exponentialRampToValueAtTime(200, endT);
-  try { node.s.stop(endT + 0.01); } catch (e) { /* */ }
+  if (node.srcs) stopChain(node, endT + 0.01); else { try { node.s.stop(endT + 0.01); } catch (e) { /* */ } }
+}
+const tag = v => { if (v) v.fill = true; return v; };
+// Relleno de transición (3.4) sobre la pista que sale, terminando en tC: redoble, toms y subida según el escalón de llegada.
+function fill(old, target, tC, lead, O) {
+  const hp = old.hp.frequency; hp.cancelScheduledValues(tC - lead); hp.setValueAtTime(20, tC - lead); hp.exponentialRampToValueAtTime(target >= 4 ? 2500 : target === 3 ? 1500 : 1200, tC);
+  const sn = (at, p) => tag(voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'B', filt: [['bp', 1800, 1]], p, a: 1, d: 29 }, { src: 'sine', f: [330, 180, 30], p: 0.35 * p, a: 0.5, d: 30 }] }, { at }));
+  if (target <= 2) for (let i = 0; i < 6; i++) sn(tC - lead + i * lead / 6, 0.15 + 0.06 * i);
+  else if (target === 3) {
+    for (let i = 0; i < 4; i++) sn(tC - lead + i * O.beat / 4, 0.18 + 0.03 * i);
+    for (let i = 0; i < 6; i++) sn(tC - O.beat + i * O.beat / 6, 0.3 + 0.035 * i);
+    [[210, 130], [165, 100], [125, 75]].forEach(([a, b], i) => tag(voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'sine', f: [a, b, 80], p: 0.42, a: 0.5, d: 110, shape: 'suave' }, { src: 'B', filt: [['bp', 900, 1.5]], p: 0.12, a: 0.5, d: 25 }] }, { at: tC - O.beat / 2 + i * O.beat / 6 })));
+  } else {
+    // Escalón más alto: un compás entero de redoble que se acelera (semicorcheas → seisillos), subida de ruido y golpe.
+    for (let i = 0; i < 8; i++) sn(tC - lead + i * O.beat / 4, 0.1 + 0.025 * i);
+    for (let i = 0; i < 12; i++) sn(tC - lead / 2 + i * O.beat / 6, 0.3 + 0.02 * i);
+    tag(voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'B', filt: [['bp', [300, 6000, lead * 1000], 2]], p: 0, lin: [0.02, 0.22, 'exp'], s: lead * 1000, cut: 4 },
+      { src: 'sawtooth', srcs: [[55, 110, lead * 1000], [82.4, 164.8, lead * 1000]], shape: 'rota', filt: [['lp', [300, 2500, lead * 1000]]], p: 0, lin: [0.01, 0.09, 'exp'], s: lead * 1000, cut: 4 }] }, { at: tC - lead }));
+  }
+}
+// Entrada de la pista nueva en tC: refuerzo (como en R+480) o, en el escalón más alto, el golpe gordo.
+function entryHit(target, tC) {
+  if (target >= 4) voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'sine', f: [90, 26, 700], p: 0.9, a: 1, d: 760, shape: 'suave' }, { src: 'B', p: 0.6, a: 0, d: 6 },
+    { src: 'B', filt: [['hp', 4500]], p: 0.28, a: 1, d: 1400 }, { src: 'M', filt: [['lp', 220]], p: 0.6, a: 1, d: 260 }] }, { at: tC });
+  else voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'sine', f: [70, 35, 500], p: 0.8, a: 1, d: 500 }, { src: 'B', filt: [['hp', 5000]], p: 0.3, a: 1, d: 900 }] }, { at: tC });
+}
+// Subir de escalón en el siguiente límite de compás con sitio para el relleno (3.4).
+// Si el nuevo escalón comparte bucle CC0 (0→1, 1→2, 3→4), mantiene el bucle sin cortes y activa las capas y la
+// mezcla nuevas justo en el pulso 1 del compás tras el redoble. Si cambia de bucle (m160 → m200), hace el relevo.
+function maybeSwitch(t) {
+  if (M.next || !M.metal || M.mode !== 'red' || M.ext || M.frz || M.bestialHold > t || M.fallbackOn) return;
+  let target = -1; for (let i = E.tier; i > M.playTier; i--) if (tracks[TIERS[i].track].buf) { target = i; break; }
+  if (target < 0) return;
+  const old = M.metal, O = TIER[old.key], N = TIERS[target];
+  const sameTrack = old.key === N.track;
+  const lead = target >= 4 ? O.bar : target === 3 ? 2 * O.beat : O.beat;
+  const late = !sameTrack && t - E.at[target] > 1.0;        // llegó tarde la descodificación de m200: a la frase (4 compases)
+  let k = Math.ceil((t + lead + 0.1 - M.tM) / O.bar); if (late) k = Math.ceil(k / 4) * 4;
+  const tC = M.tM + k * O.bar;
+  switchAt(old, target, tC, lead, O);
+}
+function switchAt(old, target, tC, lead, O) {
+  const N = TIERS[target], sameTrack = old.key === N.track;
+  if (lead > 0) { old.fillFrom = tC - lead; fill(old, target, tC, lead, O); }
+  entryHit(target, tC);
+  if (sameTrack) {
+    // Mismo bucle CC0: reabrir paso alto en tC y disparar la mezcla/capas del nuevo escalón sin cortar el riff.
+    old.hp.frequency.setValueAtTime(20, tC);
+    A.nodes.mus.gain.setTargetAtTime(mixFor(target, E.tier > target ? 1 : E.u, world.frenzy).g, tC, 0.02);
+    M.next = { tC, P: O.beat, chain: null, key: old.key, tier: target, old, sameTrack: true };
+    policy();
+    return;
+  }
+  const chain = metalChain(N.track, tC, target);
+  old.out.gain.setValueAtTime(1, tC); old.out.gain.linearRampToValueAtTime(0, tC + 0.01);
+  A.nodes.mus.gain.setTargetAtTime(mixFor(target, E.tier > target ? 1 : E.u, world.frenzy).g, tC, 0.02);
+  M.next = { tC, P: N.beat, chain, key: N.track, tier: target, old, sameTrack: false };
+  policy();
+}
+function completeSwitch() {
+  const n = M.next; M.next = null;
+  if (n.sameTrack) {
+    const m = M.metal;
+    if (m) { m.tier = n.tier; m.fillFrom = Infinity; m.lv = layersFor(n.tier, E.tier > n.tier ? 1 : E.u); }
+    M.playTier = n.tier;
+    applyMix(0.08);
+    return;
+  }
+  // Parar la cadena saliente aquí (nunca programar dos stop() sobre el mismo nodo).
+  stopChain(n.old, Math.max(now() + 0.015, n.tC + 0.02));
+  M.metal = n.chain; M.metalKey = n.key; M.playTier = n.tier; M.tM = n.tC; M.P = n.P;
+  M.oldKeep = { key: n.old.key, until: now() + 0.15 };
+  setTimeout(() => policy(), 300);
+}
+// Anular un cambio programado (lucidez, caída, corte): la pista nueva no llega a sonar y la vieja sigue entera.
+function cancelSwitch() {
+  const n = M.next; if (!n || !A.ctx) return; M.next = null;
+  const t = now();
+  if (n.chain) { stopChain(n.chain, t); try { n.chain.out.disconnect(); } catch (e) { /* */ } }
+  const o = n.old;
+  o.out.gain.cancelScheduledValues(t); o.out.gain.setValueAtTime(1, t); o.hp.frequency.cancelScheduledValues(t); o.hp.frequency.setValueAtTime(20, t);
+  o.fillFrom = Infinity;
+  killAll(10, v => v.fill);
+}
+
+// ── Éxtasis, modo negro de 4 s (3.9, music.ecstasy(true/false)) ──
+// El metal se desploma a media velocidad (octava abajo, PB 1200 Hz, graves +8 dB), entran coro desafinado de
+// tritono y rugido alimentado por bajas, y el ambiente se hunde −8 dB. La cadena roja sigue corriendo muda por
+// debajo para no perder la rejilla; al acabar los 4 s (ecstasy(false)) vuelve en seco con golpe de retorno.
+const EXT_SEC = 4.0;
+function extStart() {
+  if (!A.ctx || M.mode !== 'red') return;
+  if (M.ext && !M.ext.tE) return;            // ya en éxtasis
+  if (M.ext && M.ext.tE) extKillNow();       // limpiar cola de uno anterior si se reengancha rápido
+  cancelSwitch();
+  const t = now(), m = M.metal, hasBuf = !!(m && tracks[m.key] && tracks[m.key].buf);
+  let s = null, lp = null, out = null;
+  const extraSrcs = [];
+  if (hasBuf) {
+    const T = tracks[m.key], I = TIER[m.key];
+    const pos = ((m.pos0 + (t - m.t0)) % I.loop + I.loop) % I.loop;
+    // Copia de la pista, desplomándose a velocidad 0,5 (octava abajo, mitad de tempo) con PB 1200 Hz y graves +8 dB.
+    s = A.ctx.createBufferSource(); s.buffer = T.buf; s.loop = true; s.loopStart = T.loopStart; s.loopEnd = T.loopStart + I.loop;
+    s.playbackRate.setValueAtTime(1, t); s.playbackRate.setTargetAtTime(0.5, t, 0.11);
+    const ls = filter('ls', 80, 0.7, t); ls.gain.value = 8;
+    lp = filter('lp', [9000, 1200, 300], 1.3, t);
+    const drive = gain(2.5), sh = A.ctx.createWaveShaper(); sh.curve = A.curves.sucia;
+    out = gain(0, A.nodes.mus);
+    s.connect(ls); ls.connect(lp); lp.connect(drive); drive.connect(sh); sh.connect(out);
+    out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(0.24, t + 0.03);
+    s.start(t, T.loopStart + pos);
+    // La roja se apaga en 120 ms (coincide con la apertura visual 0..120 ms) y sigue corriendo muda.
+    m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(m.out.gain.value, t); m.out.gain.setTargetAtTime(0, t, 0.045);
+  } else {
+    // Respaldo oscuro si aún no había pista descodificada: drone grave E1/A♯1 en tritono.
+    const dOut = gain(0, A.nodes.mus), dSh = A.ctx.createWaveShaper(); dSh.curve = A.curves.rota;
+    lp = filter('lp', 900, 1.2, t);
+    const dos = oscs('sawtooth', [41.2, 58.27, 82.41], dSh, t);
+    dSh.connect(lp); lp.connect(dOut); dOut.gain.setValueAtTime(0, t); dOut.gain.linearRampToValueAtTime(0.18, t + 0.06);
+    out = dOut; s = dos[0]; extraSrcs.push(...dos.slice(1));
+    if (M.beds.fallback) M.beds.fallback.out.gain.setTargetAtTime(0, t, 0.04);
+  }
+  // Coro oscuro desafinado: segunda menor + tritono (Sol2, Sol♯2, Do♯3) con formante «o», sube en 450 ms.
+  const choir = gain(0, A.nodes.ambiente), f1 = filter('bp', 420, 4, t), f2 = filter('bp', 780, 8, t), sum = gain(1), cg = gain(0.6);
+  const os = [98, 103.83, 138.59].flatMap(f => [-9, 0, 9].map(d => { const o = A.ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = d + (Math.random() - 0.5) * 6; o.connect(sum); o.start(t); return o; }));
+  const vib = lfoTo('sine', 4.6, 7, os[0].detune); for (const o of os.slice(1)) { const g2 = gain(7); vib.connect(g2); g2.connect(o.detune); }
+  sum.connect(f1); sum.connect(f2); f1.connect(cg); f2.connect(cg); cg.connect(choir);
+  choir.gain.setValueAtTime(0, t); choir.gain.linearRampToValueAtTime(0.055, t + 0.45);
+  if (!A.lowQ) { const r = gain(0.5); choir.connect(r); r.connect(A.nodes.rev); }
+  // Rugido oscuro (las bajas dejan de ser pilas completas: alimentan su envolvente) y fondo subgrave continuo.
+  const rb = noiseSrc('B', t), rbp = filter('bp', 480, 0.85, t), ram = gain(0.6), rl = lfoTo('sine', 0.7, 280, rbp.frequency), rs = lfoTo('sawtooth', 26, 0.4, ram.gain);
+  const gr = oscs('sawtooth', [55, 58.27], gain(1), t), gsh = A.ctx.createWaveShaper(), glp = filter('lp', 820, 0.7, t), gg = gain(0.26);
+  gsh.curve = A.curves.rota; for (const o of gr) o.connect(gsh); gsh.connect(glp); glp.connect(gg);
+  const rm = noiseSrc('M', t), rlp = filter('lp', 90, 0.7, t), rmg = gain(0.95);
+  const roar = gain(0, A.nodes.gore);
+  rb.connect(rbp); rbp.connect(ram); ram.connect(roar); gg.connect(roar); rm.connect(rlp); rlp.connect(rmg); rmg.connect(roar);
+  roar.gain.setValueAtTime(0, t); roar.gain.linearRampToValueAtTime(0.05, t + 0.25);
+  // El ambiente (sirenas, coro de la hueste, salas) se hunde 8 dB.
+  const am = A.nodes.ambiente.gain; am.cancelScheduledValues(t); am.setTargetAtTime(0.7 * db(-8), t, 0.08);
+  // Anticipo de retorno al final de los 4 s (3,64 → 3,96 s): respiración inversa que anuncia la vuelta al rojo.
+  const rise = voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'B', filt: [['bp', [320, 4800, 320], 2]], p: 0, lin: [0.015, 0.18, 'exp'], s: 320, cut: 4 }] }, { at: t + EXT_SEC - 0.36 });
+  if (rise) rise.extRise = true;
+  M.ext = { t0: t, s, hasBuf, out, lp, choir, os, vib, roar, rise, srcs: [s, ...extraSrcs, ...os, vib, rb, rl, rs, ...gr, rm], P: M.P * 2, tE: 0, e: 0, lastGrain: 0, nodes: [out, choir, roar] };
+  M.hb = Math.max(M.hb, t);
+  // Golpe oscuro de entrada (0..120 ms de apertura del negro).
+  voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'sine', f: [120, 24, 900], p: 0.85, a: 2, d: 1000, shape: 'suave' }, { src: 'B', filt: [['lp', [5500, 180, 480]]], p: 0.35, a: 5, d: 520 },
+    { src: 'sawtooth', srcs: [[220, 55, 550], [233, 58.3, 550]], shape: 'rota', filt: [['lp', [2000, 280, 550]]], p: 0.085, a: 10, d: 600 }] }, { at: t });
+}
+// Latido y subgrave de la éxtasis: cada pulso de la rejilla a media velocidad.
+function extBeats(t, horizon) {
+  const X = M.ext, P = X.P;
+  for (let k = Math.max(0, Math.ceil((Math.max(t, M.hb + 1e-4) - X.t0) / P - 1e-6)); X.t0 + k * P < horizon; k++) {
+    const bt = X.t0 + k * P; if (bt <= M.hb + 1e-4 || (X.tE && bt >= X.tE - 0.01)) continue;
+    beat(bt, 0.5, 0.8, false, 0.16);
+    voice({ cat: 'golpe', bed: true, layers: [{ src: 'sine', f: [58, 26, 260], p: 0.30, a: 2, d: 340, shape: 'suave' }] }, { at: bt, dest: A.nodes.mus });
+    M.hb = bt;
+  }
+}
+// Cada baja en la éxtasis empuja el rugido; un golpe seco como mucho cada 90 ms para que se sigan contando.
+function extKill(n, x) {
+  const X = M.ext; if (!X || X.tE) return false;
+  const t = now(); X.e = Math.min(1, X.e + 0.14 * n);
+  X.roar.gain.cancelScheduledValues(t); X.roar.gain.setTargetAtTime(0.05 + 0.18 * X.e, t, 0.02);
+  if (t - X.lastGrain >= 0.09) { X.lastGrain = t; snd('extasis_golpe', { x, n }); }
+  return true;
+}
+// Salida del modo negro (music.ecstasy(false)): se ajusta al pulso más cercano dentro de 40–180 ms (en línea con
+// el cierre visual de 160 ms de NEGRO.md, sin esperar hasta 1,5 s por un compás entero) y devuelve el rojo de golpe.
+function extEnd(immediate = false) {
+  const X = M.ext; if (!X || X.tE || !A.ctx) return;
+  const t = now(), m = M.metal;
+  if (X.rise) { fade(X.rise, 10); X.rise = null; }
+  let tE = t + 0.008;
+  if (!immediate && m) {
+    const k = Math.ceil((t + 0.04 - M.tM) / M.P);
+    const nextBeat = M.tM + k * M.P;
+    tE = nextBeat - t <= 0.22 ? nextBeat : t + 0.12;
+  }
+  X.tE = tE;
+  const lead = tE - t;
+  if (!immediate && lead > 0.08 && t - X.t0 < EXT_SEC - 0.5) {
+    voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'B', filt: [['bp', [400, 4800, lead * 1000], 2]], p: 0, lin: [0.02, 0.18, 'exp'], s: lead * 1000, cut: 3 }] }, { at: t });
+  }
+  // Golpe de vuelta al rojo.
+  voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'sine', f: [95, 28, 600], p: 0.92, a: 1, d: 620, shape: 'suave' }, { src: 'B', p: 0.65, a: 0, d: 7 },
+    { src: 'B', filt: [['hp', 4200]], p: 0.28, a: 1, d: 1100 }, { src: 'M', filt: [['lp', 260]], p: 0.55, a: 1, d: 200 }] }, { at: tE });
+  for (const n of X.nodes) { const g = n.gain; g.cancelScheduledValues(tE); g.setValueAtTime(g.value || 0.0001, Math.max(t, tE - 0.004)); g.linearRampToValueAtTime(0, tE + (n === X.out ? 0.008 : 0.25)); }
+  for (const s of X.srcs) { try { s.stop(tE + 0.3); } catch (e) { /* */ } }
+  X.srcs[0].onended = () => { for (const n of X.nodes) { try { n.disconnect(); } catch (e) { /* */ } } };
+  const am = A.nodes.ambiente.gain; am.cancelScheduledValues(tE); am.setTargetAtTime(0.7, tE, 0.12);
+  if (m) {
+    const O = TIER[m.key];
+    let target = -1; for (let i = E.tier; i > M.playTier; i--) if (tracks[TIERS[i].track].buf) { target = i; break; }
+    if (target >= 0) {
+      m.fillFrom = tE; switchAt(m, target, tE, 0, O);
+      if (M.next.chain) M.next.chain.out.gain.setValueAtTime(1, tE);
+      else { m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(0, Math.max(t, tE - 0.003)); m.out.gain.linearRampToValueAtTime(1, tE + 0.004); }
+    } else { m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(0, Math.max(t, tE - 0.003)); m.out.gain.linearRampToValueAtTime(1, tE + 0.004); applyMix(0.05, tE); }
+  } else if (M.beds.fallback) {
+    M.beds.fallback.out.gain.setTargetAtTime(0.12, tE, 0.03);
+  }
+  M.extEndAt = tE;
+}
+function extKillNow() {   // lucidez o caída en mitad de la éxtasis: fuera en 30 ms (la parada de cinta se oye en la copia)
+  const X = M.ext; if (!X || !A.ctx) return null; M.ext = null;
+  if (X.rise) { fade(X.rise, 5); X.rise = null; }
+  const t = now();
+  for (const n of [X.choir, X.roar]) { const g = n.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + 0.03); }
+  for (const s of X.srcs.slice(1)) { try { s.stop(t + 0.05); } catch (e) { /* */ } }
+  const am = A.nodes.ambiente.gain; am.cancelScheduledValues(t); am.setTargetAtTime(0.7, t, 0.05);
+  return X;
+}
+
+// ── Ataques bestiales en la música (4.13) ──
+// Hostia: la música se hunde (copia a velocidad que cae 1 → 0,12, PB que se cierra) y la roja sigue muda; en el
+// golpe la roja vuelve de golpe, como si nunca hubiera parado. Bomba: lo mismo, más lento (implosión).
+function freezeStart(kind) {
+  if (!A.ctx || M.frz) return;
+  const t = now(), m = M.metal, X = M.ext;
+  M.frz = { kind, t0: t, nodes: [] };
+  const fr = A.nodes.frz.frequency, pre = A.nodes.pre.gain, slow = kind === 'bomba';
+  fr.cancelScheduledValues(t); fr.setValueAtTime(fr.value, t); fr.exponentialRampToValueAtTime(slow ? 600 : 300, t + (slow ? 0.35 : 0.18));
+  pre.cancelScheduledValues(t); pre.setValueAtTime(pre.value, t); pre.linearRampToValueAtTime(slow ? 0.45 : 0.22, t + (slow ? 0.35 : 0.2));
+  const src = X ? null : m;
+  if (src && src.s && tracks[src.key].buf) {
+    const T = tracks[src.key], I = TIER[src.key], pos = ((src.pos0 + (t - src.t0)) % I.loop + I.loop) % I.loop;
+    const s = A.ctx.createBufferSource(); s.buffer = T.buf; s.loop = true; s.loopStart = T.loopStart; s.loopEnd = T.loopStart + I.loop;
+    s.playbackRate.setValueAtTime(1, t); s.playbackRate.setTargetAtTime(slow ? 0.3 : 0.12, t, slow ? 0.2 : 0.08);
+    const lp = filter('lp', [12000, slow ? 700 : 350, slow ? 450 : 250], 1, t), out = gain(1, A.nodes.bestia);
+    s.connect(lp); lp.connect(out); out.gain.setValueAtTime(0.0001, t); out.gain.linearRampToValueAtTime(0.5, t + 0.01); out.gain.setTargetAtTime(0, t + (slow ? 0.25 : 0.12), slow ? 0.12 : 0.07);
+    s.start(t, T.loopStart + pos); s.stop(t + 1.2); s.onended = () => { try { out.disconnect(); } catch (e) { /* */ } };
+    src.out.gain.cancelScheduledValues(t); src.out.gain.setValueAtTime(src.out.gain.value, t); src.out.gain.linearRampToValueAtTime(0, t + 0.012);
+  }
+}
+function freezeEnd() {
+  const F = M.frz; if (!F || !A.ctx) return; M.frz = null;
+  const t = now(), fr = A.nodes.frz.frequency, pre = A.nodes.pre.gain;
+  fr.cancelScheduledValues(t); fr.setValueAtTime(fr.value, t); fr.exponentialRampToValueAtTime(20000, t + 0.03);
+  pre.cancelScheduledValues(t); pre.setValueAtTime(pre.value, t); pre.linearRampToValueAtTime(1, t + 0.02);
+  const m = M.metal; if (m && !M.ext) { m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(0, t); m.out.gain.linearRampToValueAtTime(1, t + 0.004); }
+  M.hb = Math.max(M.hb, t);
+}
+function freezeReset() {
+  if (!A.ctx) return; M.frz = null;
+  const t = now(); A.nodes.frz.frequency.cancelScheduledValues(t); A.nodes.frz.frequency.setValueAtTime(20000, t); A.nodes.pre.gain.cancelScheduledValues(t); A.nodes.pre.gain.setValueAtTime(1, t);
+}
+
+// ── Salas (4.14): un lecho ligero por sala, en azul tal cual y en rojo su versión de delirio ──
+// Cada lecho es un fondo continuo (pocos nodos) más sucesos programados en el reloj de audio desde update().
+function roomBed(id, red) {
+  const t = now(), out = bedOut('ambiente'), srcs = [], nodes = [out];
+  const noise = (type, filt, g) => { const s = noiseSrc(type, t); let n = s; for (const [ty, f, q] of filt) { const b = filter(ty, f, q, t); n.connect(b); n = b; } const gg = gain(g); n.connect(gg); gg.connect(out); srcs.push(s); return gg; };
+  const tone = (type, fs, filt, g, shape) => { const sum = gain(g); const os = oscs(type, fs, sum, t); srcs.push(...os); let n = sum; if (shape) { const w = A.ctx.createWaveShaper(); w.curve = A.curves[shape]; n.connect(w); n = w; } const bfs = []; for (const [ty, f, q] of filt || []) { const b = filter(ty, f, q, t); n.connect(b); n = b; bfs.push(b); } n.connect(out); return { sum, os, fs: bfs }; };
+  const babble = (centres, g, rate) => centres.forEach((f, i) => { const gg = noise('R', [['bp', f, 2.2]], g); const l = lfoTo('sine', rate * (0.8 + 0.13 * i), g * 0.8, gg.gain); srcs.push(l); });
+  if (id === 'oficinas') {
+    if (!red) { tone('sine', [100, 200], [], 0.18); noise('R', [['lp', 500]], 0.5); }
+    else { const d = tone('sawtooth', [50, 75.3, 100.6], [['lp', 700]], 0.22, 'sucia'); srcs.push(lfoTo('sine', 0.3, 0.1, d.sum.gain)); noise('M', [['lp', 220]], 0.6); }
+  } else if (id === 'congreso') {
+    if (!red) babble([320, 520, 840, 1250], 0.22, 4.2);
+    else { babble([170, 260, 400], 0.24, 1.7); const ch = tone('sawtooth', [110, 164.8], [['bp', 520, 5], ['lp', 1500]], 0.1); srcs.push(lfoTo('sine', 0.25, 0.05, ch.sum.gain)); }
+  } else if (id === 'banco') {
+    if (!red) { babble([380, 700], 0.14, 3.6); tone('sine', [120], [], 0.06); }
+    else { babble([200, 330], 0.18, 1.2); const gr = tone('sawtooth', [82, 87], [['bp', 400, 3]], 0.08, 'sucia'); if (gr.fs[0]) srcs.push(lfoTo('sine', 0.4, 180, gr.fs[0].frequency)); }
+  } else if (id === 'plato') {
+    if (!red) { babble([600, 1000, 1600], 0.12, 5); tone('sine', [60, 120], [], 0.08); }
+    else { babble([300, 500], 0.15, 2.2); tone('sawtooth', [45, 47.5], [['lp', 260]], 0.18, 'sucia'); }
+  } else return null;
+  return { out, stop: stopper(srcs, nodes), id, red };
+}
+const ROOM_LEVEL = { oficinas: 0.05, congreso: 0.05, banco: 0.045, plato: 0.05 };
+// Sucesos de sala (teléfonos, campana, timbre de turno, aplausos); cada uno en su versión azul o roja (sfx.js).
+const ROOM_EVENTS = { oficinas: [['sala_telefono', 4, 9], ['sala_teclado', 3, 6], ['sala_fotocopia', 11, 17]], congreso: [['sala_campana', 9, 18], ['sala_rumor', 6, 11]],
+  banco: [['sala_turno', 6, 9], ['sala_monedas', 5, 10]], plato: [['sala_aplausos', 8, 14], ['sala_cartel', 30, 40]] };
+function roomUpdate() {
+  const id = M.room, mode = M.mode, play = ['red', 'flight', 'lucid'].includes(mode) && id && id !== 'calle' && ROOM_LEVEL[id];
+  const red = mode === 'red';
+  const b = M.beds.room;
+  if (!play) { if (b) killBed('room', 400); return; }
+  if (b && (b.id !== id || b.red !== red)) killBed('room', 400);
+  bed('room', () => roomBed(id, red), ROOM_LEVEL[id] * (M.ext ? 0.4 : 1), 0.2);
+  const t = now(), ev = ROOM_EVENTS[id] || [];
+  for (const [name, a, z] of ev) {
+    const key = id + name; if (M.roomNext[key] == null) M.roomNext[key] = t + a * (0.3 + 0.7 * Math.random());
+    if (t >= M.roomNext[key]) { M.roomNext[key] = t + a + Math.random() * (z - a); snd(name, { red, x: 40 + Math.random() * 310 }); }
+  }
 }
 
 // ── API por estado ──
-let curLevel = -1, switching = false, pendingNoc = false;
+let curLevel = -1, pendingNoc = false;
 function stopAll(rampMs = 1) {
   if (!A.ctx) return;
+  cancelSwitch(); extKillNow(); freezeReset();
   killAll(rampMs); killBeds(ALL_BEDS(), rampMs);
-  if (M.metal) { const m = M.metal; M.metal = null; const t = now(); m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(m.out.gain.value, t); m.out.gain.linearRampToValueAtTime(0, t + rampMs / 1000); try { m.s.stop(t + rampMs / 1000 + 0.01); } catch (e) { /* */ } }
+  if (M.metal) { const m = M.metal; M.metal = null; const t = now(); m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(m.out.gain.value, t); m.out.gain.linearRampToValueAtTime(0, t + rampMs / 1000); stopChain(m, t + rampMs / 1000 + 0.01); }
   stopNoc(rampMs); M.fallbackOn = false; M.nocWait = 0; M.slamHold = 0; resetKills();
 }
 A.hooks.stopAll = () => { stopAll(1); M.mode = 'off'; };
@@ -357,19 +807,28 @@ A.hooks.slam = (T, len) => {
     g.cancelScheduledValues(t0); g.setTargetAtTime(db(-14), t0, 0.03); g.setTargetAtTime(1, T + len - 0.6, 0.6);
   }
 };
+// Ganchos que usan las recetas de sfx.js (sin importar este módulo).
+A.hooks.extasis = on => (on ? extStart() : extEnd());
+A.hooks.ecstasy = A.hooks.extasis;
+A.hooks.extKill = (n, x) => extKill(n, x);
+A.hooks.bestial = (kind, phase) => music.bestial(kind, phase);
+A.hooks.room = (id, phase) => (phase === 'barrido' ? music.roomSweep() : music.room(id));
+A.hooks.mixInfo = () => ({ tier: M.playTier, earned: E.tier, u: E.u, mode: M.mode, ext: !!M.ext });
+A.diagExtra = () => { const m = memory(); return `música ${M.mode} T${M.playTier}/${E.tier}(${TIERS[M.playTier]?.name || ''}) u${E.u.toFixed(2)} pts ${E.pts.toFixed(0)}${M.ext ? ' NEGRO' : ''} · descodificado ${m.decodedMB} MB [${Object.keys(m.byTrack).join(' ')}]`; };
 
 export const music = {
   preload,
   title() {
-    M.mode = 'title'; A.hush = false;
+    M.mode = 'title'; A.hush = false; M.inRun = false;
     if (!A.ctx) return;
     killBeds(ALL_BEDS().filter(n => n !== 'traffic' && n !== 'real'), 30);
     killBed('traffic', 600); killBed('real', 600);
     const t = now(), mg = A.nodes.mus.gain; mg.cancelScheduledValues(t); mg.setValueAtTime(mg.value, t); mg.linearRampToValueAtTime(1, t + 0.6);
     if (M.noc) clean();
+    policy();
   },
   walk() {
-    M.mode = 'walk'; M.stress = 0; M.hb = 0; M.walkEv = {}; pendingNoc = false; A.hush = false;
+    M.mode = 'walk'; M.stress = 0; M.hb = 0; M.walkEv = {}; pendingNoc = false; A.hush = false; M.inRun = false; M.room = 'calle'; escReset(); M.playTier = 0;
     retryFailed();
     if (!A.ctx) return;
     const t = now(); resetDucks(t);
@@ -378,6 +837,7 @@ export const music = {
     else if (tracks.noc.buf) startNoc(0, M.noc ? 250 : 30, 1, M.noc ? 250 : 5);   // fundido cruzado de 250 ms
     else { stopNoc(5); pendingNoc = true; }
     M.nextCar = t + 1;  // el primero 1 s después de que empiece el tráfico (segundo 2)
+    policy();
   },
   walkUpdate(t, s) {
     M.stress = s; if (!A.ctx || M.mode !== 'walk') return;
@@ -397,21 +857,23 @@ export const music = {
   // 11,6 s del paseo: todo a 0 en 5 ms; 400 ms de silencio absoluto (tampoco pasos).
   walkCut() { this.cutAll(); A.hush = true; },
   skip() { this.cutAll(); },
-  retry() { this.cutAll(); retryFailed(); },
+  retry() { this.cutAll(); retryFailed(); escReset(); M.playTier = 0; M.room = 'calle'; },
   cutAll() {
     if (!A.ctx) return;
+    cancelSwitch(); extKillNow(); freezeReset();
     if (M.noc) { M.nocCut = M.nocPos; stopNoc(5); }
     killBeds(ALL_BEDS(), 5);
     killAll(5);
-    if (M.metal) { const m = M.metal; M.metal = null; const t = now(); m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(m.out.gain.value, t); m.out.gain.linearRampToValueAtTime(0, t + 0.005); try { m.s.stop(t + 0.015); } catch (e) { /* */ } }
+    if (M.metal) { const m = M.metal; M.metal = null; const t = now(); m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(m.out.gain.value, t); m.out.gain.linearRampToValueAtTime(0, t + 0.005); stopChain(m, t + 0.015); }
     M.fallbackOn = false; pendingNoc = false;
     M.mode = 'silence';
   },
-  // 3.3 Ruptura: todo de una vez sobre el reloj de audio.
+  // 3.3 Ruptura: todo de una vez sobre el reloj de audio. El metal entra en el escalón ya ganado (3.4).
   snap(level) {
-    M.walkEv = {}; A.hush = false;
+    M.walkEv = {}; A.hush = false; M.inRun = true;
     if (!A.ctx) { M.mode = 'red'; return; }
     this.cutAll(); M.mode = 'snap'; resetKills();
+    escUpdate(0);
     const tR = now() + 0.005, cg = gain(1, A.nodes.cuerpo);
     for (const t of [0.18, 0.27]) { cg.gain.setValueAtTime(1, tR + t); cg.gain.linearRampToValueAtTime(0, tR + t + 0.002); cg.gain.setValueAtTime(0, tR + t + 0.022); cg.gain.linearRampToValueAtTime(1, tR + t + 0.024); }
     cg.gain.setValueAtTime(1, tR + 0.47); cg.gain.linearRampToValueAtTime(0, tR + 0.473);
@@ -420,20 +882,21 @@ export const music = {
       { src: 'sawtooth', srcs: [1, 1.012, 0.988, 2.01, 0.5].map(k => 311.13 * k), glide: [700, 470], shape: 'rota', filt: [], par: [['lp', 3500, 0.7]], p: 0, lin: [0.03, 0.22, 'exp'], s: 470, cut: 3 }];
     const v = voice({ cat: 'golpe', bed: true, layers: lay }, { at: tR, dest: cg });
     if (v) v.extra.push(cg);
-    const mg = A.nodes.mus.gain; mg.cancelScheduledValues(tR); mg.setValueAtTime(0, tR); mg.setValueAtTime(LEVELS[Math.max(0, Math.min(5, level))][0], tR + 0.47);
     resetDucks(tR);
     M.lpRest = restLP();
-    const key = level >= 4 && tracks.m200.buf ? 'm200' : 'm160';
-    if (tracks[key].buf) { M.metal = metalChain(key, tR + 0.48, level); M.metalKey = key; M.fallbackOn = false; }
-    else { M.fallbackOn = true; M.fallbackUntil = Infinity; M.metalKey = 'm160'; const b = M.beds.fallback = fallbackDrone(tR + 0.48); b.level = 0.12; b.out.gain.setValueAtTime(0.12, tR + 0.48); }
-    M.tM = tR + 0.48; M.hb = tR + 0.47; curLevel = level; switching = false; M.level4Ready = level >= 4 ? !!tracks.m200.buf : null;
+    let tier = -1; for (let i = E.tier; i >= 0; i--) if (tracks[TIERS[i].track].buf) { tier = i; break; }
+    const mg = A.nodes.mus.gain; mg.cancelScheduledValues(tR); mg.setValueAtTime(0, tR); mg.setValueAtTime(mixFor(Math.max(0, tier), tier >= 0 && E.tier > tier ? 1 : E.u, false).g, tR + 0.47);
+    if (tier >= 0) { const T = TIERS[tier]; M.metal = metalChain(T.track, tR + 0.48, tier); M.metalKey = T.track; M.playTier = tier; M.P = T.beat; M.fallbackOn = false; }
+    else { M.fallbackOn = true; M.fallbackUntil = Infinity; M.metalKey = 'm160'; M.playTier = 0; M.P = TIERS[0].beat; const b = M.beds.fallback = fallbackDrone(tR + 0.48); b.level = 0.12; b.out.gain.setValueAtTime(0.12, tR + 0.48); }
+    M.tM = tR + 0.48; M.hb = tR + 0.47; curLevel = level;
     voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'sine', f: [70, 35, 500], p: 0.8, a: 1, d: 500 }, { src: 'B', filt: [['hp', 5000]], p: 0.3, a: 1, d: 900 }] }, { at: tR + 0.48 });
     M.redAt = tR + 0.48; M.mode = 'red';
+    policy();
   },
   frenzy(on) {
     if (!A.ctx || M.mode !== 'red') return;
-    if (on) { applyLevel(Math.max(0, world.level), 0.08); return; }
-    applyLevel(Math.max(0, world.level), 0.4);
+    if (on) { applyMix(0.08); return; }
+    applyMix(0.4);
     lpSweep(500, 0.12, 0, 0.9);
     const g = A.nodes.pump.gain, t = now(); g.cancelScheduledValues(t); g.setTargetAtTime(1, t, 0.02);
   },
@@ -453,17 +916,58 @@ export const music = {
     const t = now(); M.kd = (M.kd || []).filter(x => t - x < 0.2); for (let i = 0; i < n; i++) M.kd.push(t);
     if (M.kd.length > 1) duckTo(-6, 0.004, 0.06, 0.075); else if (kind === 'rip') duckTo(-4, 0.004, 0.06, 0.075); else duckTo(-2.5, 0.004, 0.05, 0.055);
     // Bolsillo de 2,4 kHz en el metal: −8 dB con la misma bajada y una vuelta más lenta (130 ms), donde viven hueso y chorro.
-    const m = M.metal; if (m) { const g = m.pk.gain; g.cancelScheduledValues(t); g.setTargetAtTime(-8, t, 0.004); g.setTargetAtTime(0, t + 0.09, 0.13); }
+    for (const m of [M.metal, M.next && M.next.chain]) if (m) { const g = m.pk.gain; g.cancelScheduledValues(t); g.setTargetAtTime(-8, t, 0.004); g.setTargetAtTime(0, t + 0.09, 0.13); }
   },
+  // Escalada: salas, poderes y ataques bestiales suman puntos (3.4); la sala además cambia su lecho (4.14).
+  room(id) {
+    if (!id) return;
+    const first = !E.rooms.has(id);
+    if (id !== M.room) { E.rooms.add(id); if (M.inRun) E.bonus += first ? ESC.room : ESC.revisit; }
+    M.room = id; M.roomNext = {};
+  },
+  setRoom(id) { this.room(id); },
+  roomCard(on) {
+    if (!A.ctx || !M.metal || M.mode !== 'red') return;
+    const p = M.metal.lp.frequency, t = now();
+    p.cancelScheduledValues(t); p.setValueAtTime(p.value, t);
+    if (on) p.exponentialRampToValueAtTime(900, t + 0.18);
+    else p.exponentialRampToValueAtTime(M.lpRest, t + 0.28);
+  },
+  roomSweep() {
+    if (!A.ctx || !M.metal || M.mode !== 'red') return;
+    lpSweep(900, 0.25, 0.3, 0.4);   // la música pasa por debajo de la página mientras se barre
+  },
+  power(tier = 1) {
+    if (M.inRun) { E.powers = Math.max(E.powers, tier); E.bonus += ESC.power; }
+    if (A.ctx && M.mode === 'red' && M.metal && !M.ext) applyMix(0.25);
+  },
+  bestial(kind, phase = 'start') {
+    if (phase === 'start') { E.bestial++; E.bonus += ESC.bestial; M.bestialHold = now() + 3; }
+    if (!A.ctx) return;
+    if ((kind === 'hostia' || kind === 'bomba') && phase === 'start') freezeStart(kind);
+    if (kind === 'matanza' && phase === 'start') {
+      const t = now(), fr = A.nodes.frz.frequency, pre = A.nodes.pre.gain;
+      M.frz = { kind, t0: t, nodes: [] };
+      fr.cancelScheduledValues(t); fr.setValueAtTime(fr.value, t); fr.exponentialRampToValueAtTime(1100, t + 0.16);
+      pre.cancelScheduledValues(t); pre.setValueAtTime(pre.value, t); pre.linearRampToValueAtTime(0.55, t + 0.16);
+    }
+    if ((kind === 'hostia' && phase === 'hit') || (kind === 'bomba' && phase === 'blast') || (kind === 'matanza' && phase === 'land')) { freezeEnd(); M.bestialHold = now() + 1.2; }
+    if (phase === 'end') { if (M.frz) freezeEnd(); M.bestialHold = now() + 0.3; }
+  },
+  ecstasy(on) { if (on) extStart(); else extEnd(); },
+  extasis(on) { this.ecstasy(on); },
   // 3.8 Lucidez y huida
   lucid() {
     if (!A.ctx) return;
     const Z = now();
+    cancelSwitch(); freezeReset();
+    const X = extKillNow();
     killBeds(['choir', 'slaughter', 'siren', 'lowring', 'fallback'], 30);
-    killAll(30, v => v.cat === 'armas' || v.prio === 6 || v.tag === 'delirio' || v.beat);
+    killAll(30, v => v.cat === 'armas' || v.prio === 6 || v.tag === 'delirio' || v.beat || v.fill);
     const g = A.nodes.pump.gain; g.cancelScheduledValues(Z); g.setTargetAtTime(1, Z, 0.01);
     const mg = A.nodes.mus.gain; mg.cancelScheduledValues(Z); mg.setValueAtTime(mg.value, Z); mg.linearRampToValueAtTime(0, Z + 0.56);
-    if (M.metal) { tapeStop(M.metal, Z, 0.14, Z + 0.56, M.metal.lp.frequency.value); M.metal = null; }
+    if (X) { tapeStop({ s: X.s, lp: X.lp, rate: 0.5 }, Z, 0.14, Z + 0.56, 1400); const o = X.out; setTimeout(() => { try { o.disconnect(); } catch (e) { /* */ } }, 900); if (M.metal) stopChain(M.metal, Z + 0.57); M.metal = null; }
+    else if (M.metal) { tapeStop(M.metal, Z, 0.14, Z + 0.56, M.metal.lp.frequency.value); M.metal = null; }
     M.mode = 'lucid'; M.fallbackOn = false;
     resetDucks(Z);
     voice({ cat: 'armas', bed: true, bus: 'ambiente', layers: [{ src: 'sine', f: 4100, p: 0.03, a: 1, tc: 800, d: 4800 }] });
@@ -486,18 +990,22 @@ export const music = {
   fall(blue) {
     if (!A.ctx) return;
     const C = now();
-    killAll(30, v => v.start < C - 0.02 || v.beat);
+    cancelSwitch(); freezeReset();
+    const X = extKillNow();
+    killAll(30, v => v.start < C - 0.02 || v.beat || v.fill);
     killBeds(ALL_BEDS(), 30);
     const pg = A.nodes.pump.gain; pg.cancelScheduledValues(C); pg.setTargetAtTime(1, C, 0.005);
     const dg = A.nodes.musDuck.gain; dg.cancelScheduledValues(C); dg.setTargetAtTime(1, C, 0.02); D.until = 0;
     const mg = A.nodes.mus.gain, g0 = mg.value; mg.cancelScheduledValues(C); mg.setValueAtTime(g0, C); mg.linearRampToValueAtTime(g0 * 0.5, C + 0.01); mg.setValueAtTime(g0 * 0.5, C + 0.12); mg.linearRampToValueAtTime(0, C + 0.76);
-    const node = blue && M.noc ? M.noc : M.metal;
+    let node = blue && M.noc ? M.noc : M.metal;
     if (node === M.noc && M.noc) { M.nocCut = M.nocPos; M.noc = null; node.swayG.gain.setTargetAtTime(0, C, 0.05); node.flutG.gain.setTargetAtTime(0, C, 0.05); }
+    if (X) { if (M.metal) stopChain(M.metal, C + 0.02); node = { s: X.s, lp: X.lp, rate: 0.5 }; const o = X.out; setTimeout(() => { try { o.disconnect(); } catch (e) { /* */ } }, 1200); }
     if (node) {
       const p = node.lp.frequency; p.cancelScheduledValues(C); p.setValueAtTime(p.value, C); p.exponentialRampToValueAtTime(800, C + 0.01);
       tapeStop(node, C + 0.12, 0.16, C + 0.76, 800);
     }
-    M.metal = null; M.mode = 'fall'; M.fallbackOn = false;
+    M.metal = null; M.mode = 'fall'; M.fallbackOn = false; M.inRun = false;
+    M.freeAt = C + 1.0;   // tras la parada de cinta: soltar todo menos el nocturno y el primer escalón
     voice(recipes.caida_cuerpo(), { at: C + 0.12 });
     [[0.12, 1, 1], [0.38, 0.85, 0.7], [0.72, 0.7, 0.4]].forEach(([d, f, g], i) => beat(C + d, 0.3 * g, f, i === 2));
     voice({ cat: 'gore', bed: true, bus: 'gore', layers: [{ src: 'M', filt: [['lp', 300]], p: 0.14, a: 150, s: 350, d: 160 }, ...[200, 330, 480, 600].map(at => ({ src: 'sine', f: [200, 340, 40], p: 0.07, a: 2, d: 40, at }))] }, { at: C + 0.12 });
@@ -522,28 +1030,32 @@ export const music = {
   },
   result() { snd('ui_pliego'); M.mode = 'after'; },
   // Pausa / visibilidad (§2.3): maestro a 0 (constante 8 ms) y suspender 40 ms después en el reloj de audio.
+  // Si iOS ya interrumpió el contexto (llamada), queda marcado en pausa igual: al volver no sonará hasta «Continuar».
   pause() {
-    if (!A.ctx || A.going || A.ctx.state !== 'running') return;
-    const t = now(), d = A.pausaAt != null && t - A.pausaAt < 0.05 ? 0.03 : 0, g = A.nodes.master.gain; // deja sonar ui_pausa
+    if (!A.ctx || A.going) return;
+    setPaused(true); tagPause();
+    const t = now(), g = A.nodes.master.gain;
+    if (A.ctx.state !== 'running') { g.cancelScheduledValues(t); g.setValueAtTime(0, t); M.paused = true; return; }
+    const d = A.pausaAt != null && t - A.pausaAt < 0.05 ? 0.03 : 0; // deja sonar ui_pausa
     g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.setTargetAtTime(0, t + d, 0.008);
     M.paused = true; suspendAfter(d + 0.04);
   },
   resume() {
     if (!A.ctx || !A.on) return;
-    M.paused = false; A.gen++; try { A.ctx.resume(); } catch (e) { /* */ }
+    M.paused = false; resumeAudio('continuar');
     const t = now(), g = A.nodes.master.gain; g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(MASTER, t + 0.06);
   },
   // Volver al inicio desde pausa: parar todo sin rampa (contexto suspendido), reanudar y portada.
   quit() {
     if (!A.ctx || !A.on || A.going) return;
-    stopAll(1); M.mode = 'off'; M.paused = false; A.gen++;
-    try { A.ctx.resume(); } catch (e) { /* */ }
+    stopAll(1); M.mode = 'off'; M.paused = false; M.inRun = false;
+    resumeAudio('inicio');
     const t = now(); resetDucks(t);
     const g = A.nodes.master.gain; g.cancelScheduledValues(t); g.setValueAtTime(MASTER, t);
   },
   // Cada cuadro.
   update(dt = 1 / 60) {
-    if (!A.ctx || !A.on || A.ctx.state !== 'running') return;
+    if (!A.ctx || !A.on || (A.ctx.state !== 'running' && !A.ctx.startRendering)) return;
     const t = now();
     if (M.noc) {
       M.nocPos += Math.max(0, t - M.nocT) * (M.noc.rate || 1); M.nocT = t;
@@ -553,32 +1065,27 @@ export const music = {
       if (startNoc(0, 30, M.mode === 'flight' ? 1 : M.nocGain || 1) && M.mode === 'flight') degrade(M.stress, true);
     }
     if (M.mode === 'title' && !M.noc && !M.nocWait && tracks.noc.buf && t >= M.slamHold) startNoc(0, M.slamHold ? 2000 : 30, 1);
+    if (M.freeAt && t >= M.freeAt) { M.freeAt = 0; policy(); }
+    if (M.inRun) escUpdate(dt);
+    if (M.next && t >= M.next.tC - 0.002) completeSwitch();
+    if (M.ext && M.ext.tE && t >= M.ext.tE + 0.4) M.ext = null;
+    if (M.ext && !M.ext.tE && t - M.ext.t0 >= EXT_SEC + 0.05) extEnd();  // seguro: modo negro dura exactamente 4 s
+    if (M.ext && !M.ext.tE) { const X = M.ext; X.e *= Math.exp(-dt / 0.35); X.roar.gain.setTargetAtTime(0.05 + 0.18 * X.e, t, 0.05); }
+    if (M.frz && t - M.frz.t0 > 3.2) freezeEnd();                        // seguro: el tiempo no se queda parado (matanza puede durar ~2,8 s)
     scheduleBeats();
     otherSteps();
+    roomUpdate();
     if (M.mode !== 'red') return;
     presences(dt);
-    if (!tracks.m200.buf && world.level >= 2) { if (!tracks.m200.bytes && !tracks.m200.fetching && !tracks.m200.failed) preload(); else decode('m200'); }
-    // Subida de busca: rampa de 400 ms y agachado de −3 dB.
-    if (world.level !== curLevel) {
-      if (world.level >= 4 && curLevel < 4) M.level4Ready = !!tracks.m200.buf;
-      curLevel = world.level; applyLevel(curLevel); M.levelAt = t; duckTo(-3, 0.02, 0.6, 0.15);
-    }
-    // Cambio a metal_200 en límite de compás (≥ 0,45 s por delante); si llegó tarde, en compás múltiplo de 4.
-    if (curLevel >= 4 && M.metalKey === 'm160' && !switching && tracks.m200.buf && M.metal) {
-      switching = true;
-      const bar = 1.5, step = M.level4Ready ? 1 : 4; let k = Math.ceil((t + 0.45 - M.tM) / bar); k = Math.ceil(k / step) * step;
-      const tC = M.tM + k * bar, old = M.metal;
-      old.hp.frequency.cancelScheduledValues(tC - 0.375); old.hp.frequency.setValueAtTime(20, tC - 0.375); old.hp.frequency.exponentialRampToValueAtTime(1200, tC);
-      for (let i = 0; i < 6; i++) voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'B', filt: [['bp', 1800, 1]], p: 0.15 + 0.06 * i, a: 1, d: 29 }] }, { at: tC - 0.375 + i * 0.0625 });
-      old.out.gain.setValueAtTime(1, tC); old.out.gain.linearRampToValueAtTime(0, tC + 0.01); try { old.s.stop(tC + 0.02); } catch (e) { /* */ }
-      M.metal = metalChain('m200', tC, curLevel); M.metalKey = 'm200'; M.tM = tC; M.hb = tC - 0.001;
-      if (world.frenzy) applyLevel(curLevel, 0.01);
-      voice({ cat: 'golpe', bed: true, bus: 'cuerpo', layers: [{ src: 'sine', f: [70, 35, 500], p: 0.8, a: 1, d: 500 }, { src: 'B', filt: [['hp', 5000]], p: 0.3, a: 1, d: 900 }] }, { at: tC });
-    }
-    // Respaldo → metal_160 cuando esté lista: siguiente múltiplo de 1,5 s desde R+480; el respaldo se funde en 50 ms.
+    // Subida de busca: agachado de −3 dB (el escalón lo decide escUpdate: la busca pone suelo).
+    if (world.level !== curLevel) { curLevel = world.level; M.levelAt = t; duckTo(-3, 0.02, 0.6, 0.15); }
+    maybeSwitch(t);
+    // Crecimiento dentro del escalón: rampas lentas cuando u avanza.
+    if (M.metal && !M.next && !M.ext && !M.frz && Math.abs(uPlay() - M.metal.uApplied) > 0.04) applyMix(1.5);
+    // Respaldo → primer escalón cuando esté listo: siguiente múltiplo de 1,5 s desde R+480; el respaldo se funde en 50 ms.
     if (M.fallbackOn && M.fallbackUntil === Infinity && tracks.m160.buf) {
       const k = Math.ceil((t + 0.05 - M.tM) / 1.5), tC = M.tM + k * 1.5;
-      M.metal = metalChain('m160', tC, curLevel); M.metalKey = 'm160'; M.fallbackUntil = tC;
+      M.metal = metalChain('m160', tC, 0); M.metalKey = 'm160'; M.playTier = 0; M.fallbackUntil = tC;
       const b = M.beds.fallback; if (b) { b.out.gain.setValueAtTime(b.level, tC); b.out.gain.linearRampToValueAtTime(0, tC + 0.05); b.stop(tC + 0.07); delete M.beds.fallback; }
     }
     if (M.fallbackOn && t > M.fallbackUntil) M.fallbackOn = false;
@@ -588,10 +1095,12 @@ export const music = {
     if (M.beds.siren && curLevel >= 5 && !M.beds.siren.air) killBed('siren', 300);
     bed('siren', () => Object.assign(curLevel >= 5 ? airRaid() : barkBed(), { air: curLevel >= 5 }), curLevel >= 4 && t - (M.levelAt || 0) > 2.5 ? 0.03 : 0, 0.1);
     const n = recentKills();
-    bed('slaughter', slaughterBed, n >= 6 ? 0.22 : 0, n >= 6 ? 0.02 : 0.08);
+    bed('slaughter', slaughterBed, M.ext ? 0 : n >= 6 ? (n >= 14 ? 0.28 : 0.22) : 0, n >= 6 ? 0.02 : 0.08);
     if (world.tank && !M.beds.tank) bed('tank', diesel, 0.05, 0.3);
     bed('lowring', () => sines([5800], 'ambiente'), world.player && world.player.lowLife ? 0.02 : 0, 0.1);
   },
+  escalation: () => ({ ...E, rooms: [...E.rooms], playTier: M.playTier }),
+  memory, TIERS, ESC,
   state: M, tracks,
+  reset() { escReset(); M.playTier = 0; M.inRun = false; M.room = 'calle'; M.next = null; M.ext = null; M.frz = null; },
 };
-void panOf; void fade;

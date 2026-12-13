@@ -7,11 +7,14 @@ import { initLayers, resizeLayers } from './gore.js';
 import { setFit } from './entities.js';
 import { world } from './world.js';
 import { app, tick, draw, toTitle, pauseGame, debug } from './game.js';
+import { fxJobs } from './art/fx.js';
+import { openRanking, updateRanking } from './ranking.js';
 import * as HUD from './hud.js';
 import { A, unlock, setOn } from './audio/engine.js';
 import * as SFX from './audio/sfx.js';
 import { music } from './audio/music.js';
 import { saveAudioPref } from './storage.js';
+import * as Rooms from './rooms.js'; // salas: sala activa, rehorneado de su fondo, depuración
 
 const { snd } = SFX;
 const canvas = document.getElementById('game');
@@ -34,6 +37,7 @@ HUD.setSlamHook(lead => {
 
 // Gestos: el audio se crea y reanuda de forma síncrona dentro del toque.
 setGestureHook(id => {
+  if (id === 'ranking' && world.phase === 'result') openRanking(app);
   if ((id === 'start' || id === 'enter') && app.soundOn) unlock();
   if (id === 'sound') {
     app.soundOn = !app.soundOn; saveAudioPref(app.soundOn);
@@ -53,7 +57,7 @@ function grainOverlay() {
 const t0 = performance.now();
 const jobs = [
   () => buildFloor(0, view.H, view.s), () => buildFloor(1, view.H, view.s), () => buildProps(view.s), grainOverlay,
-  ...celJobs(), ...libraryJobs(PALS[0]), ...libraryJobs(PALS[1]),
+  ...celJobs(), ...fxJobs(), ...libraryJobs(PALS[0]), ...libraryJobs(PALS[1]),
 ];
 const total = jobs.length;
 let done = 0, ready = false, gate = false, baked = { H: view.H, s: view.s, play: { ...view.play } }, lastPlay = { ...view.play }, lastFit = streetFit(view.H);
@@ -75,10 +79,23 @@ function loadFrame() {
   window.__loadStats = { ms: stats.ms, cels: stats.cels, stamps: libStats.stamps, mib: +((stats.bytes + libStats.bytes) / 1048576).toFixed(1) };
   setFit(lastFit = streetFit(view.H));
   initLayers(view.H);
+  Rooms.init(); // salas: la calle (ya horneada) es la sala activa
   baked = { H: view.H, s: view.s, play: { ...view.play } }; lastPlay = { ...view.play };
   canvas.dataset.ready = '1';
+  if (LINEUP) { lineup(); return; } // salas: lámina de comprobación (?debug&room=id&lineup)
   gate = true; if (window.insanity) window.insanity.gate = true;
   requestAnimationFrame(gateFrame);
+}
+// ── Salas · lámina de comprobación para quien dibuja (docs/ROOMS.md «Depuración»): ?debug&room=id&lineup
+// [&ink=1] [&clean]. Fondo, colisiones, bocas, puertas, cada civil en sus vistas y sus piezas, sin partida.
+const Q = new URLSearchParams(location.search), LINEUP = Q.has('debug') && Q.has('lineup');
+function lineup() {
+  ready = true;
+  const pal = Q.get('ink') === '1' ? 1 : 0, ms = Rooms.debug.lineup(Q.get('room') || 'calle');
+  world.phase = 'lineup';
+  if (window.insanity) Object.assign(window.insanity, { lineup: { ready: true, bakeMs: Math.round(ms) } });
+  const loop = now => { requestAnimationFrame(loop); const c = view.ctx; scaleCtx(c); Rooms.drawLineup(c, pal, now / 1000, { shapes: !Q.has('clean') }); };
+  requestAnimationFrame(loop);
 }
 // Puerta: la prensa necesita un toque para poder sonar (los navegadores bloquean el audio antes).
 function gateFrame() {
@@ -115,6 +132,7 @@ function frame(now) {
   // Cada entrada en la portada («Volver al inicio») vuelve a bajar la prensa.
   if (world.phase === 'title' && before !== 'title') HUD.startSlam();
   draw();
+  updateRanking(app, world);
   const ms = performance.now() - s, fm = app.frameMs;
   if (fm.length >= 600) fm.copyWithin(0, 1), fm[599] = ms; else fm.push(ms);
 }
@@ -153,7 +171,7 @@ function rebake() {
   if (view.landscape || !ready) return;
   const p = view.play, q = baked.play;
   const playChanged = p.x0 !== q.x0 || p.x1 !== q.x1 || p.y0 !== q.y0 || p.y1 !== q.y1;
-  if (baked.H !== view.H || baked.s !== view.s) { buildFloor(0, view.H, view.s); buildFloor(1, view.H, view.s); buildProps(view.s); }
+  if (baked.H !== view.H || baked.s !== view.s) { Rooms.rebake(); buildProps(view.s); } // salas: el fondo de la sala activa
   if (baked.H !== view.H || playChanged) resizeLayers(view.H, q, p);
   baked = { H: view.H, s: view.s, play: { ...p } };
 }
@@ -166,6 +184,6 @@ if (screen.orientation && screen.orientation.addEventListener) screen.orientatio
 setInterval(() => { if (A.ctx && A.ctx.state === 'interrupted') pauseGame(false); }, 500);
 
 // ── Depuración: sólo con ?debug en la URL ──
-if (new URLSearchParams(location.search).has('debug')) {
-  window.insanity = { world, app, debug, view, A, music, gate, stats: () => window.__loadStats, enter };
+if (Q.has('debug')) {
+  window.insanity = { world, app, debug, view, A, music, gate, stats: () => window.__loadStats, enter, rooms: Rooms.debug };
 }

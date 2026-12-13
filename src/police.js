@@ -3,15 +3,27 @@ import { HEAT, POLICE, WAVES, ARRIVAL, SQUAD, SNIPER, BULLET, LIMITS, LEVEL_UP_S
 import { world } from './world.js';
 import { view, confine } from './view.js';
 import { make, move, face, gait, mapStreet, random } from './entities.js';
-import { snd } from './audio/sfx.js';
+import { snd } from './sfxgate.js';
 import { angDiff, clamp, PI, TAU } from './util.js';
 
 // Bocas de calle en coordenadas de la calle 390 × 844 (posición, giro del coche).
-const MOUTHS = { N: [150, 118, 2.2], S: [262, 806, -0.5], W: [36, 430, PI / 2 + 0.12], E: [354, 430, -PI / 2 + 0.1] };
+const STREET_MOUTHS = { N: [150, 118, 2.2], S: [262, 806, -0.5], W: [36, 430, PI / 2 + 0.12], E: [354, 430, -PI / 2 + 0.1] };
+let MOUTHS = STREET_MOUTHS;
 export const TAPE = { x: 64, y0: 366, y1: 494 };
+const STREET_TAPE = { ...TAPE };
+// Salas (rooms.js): cada sala trae sus bocas N/S/W/E (W lleva la cinta, E la tanqueta) en su espacio de
+// 390 × 844; null vuelve a las de la calle.
+export function setRoomPolice(def) { MOUTHS = (def && def.mouths) || STREET_MOUTHS; Object.assign(TAPE, (def && def.tape) || STREET_TAPE); }
 
 const police = { pending: [], waveDue: Infinity, cycle: 0, waiting: false, lastBurst: -9, groupId: 1, arrivals: [], squads: {}, rows: {} };
 export function resetPolice() { Object.assign(police, { pending: [], waveDue: Infinity, cycle: 0, waiting: false, lastBurst: -9, groupId: 1, arrivals: [], squads: {}, rows: {} }); }
+// Salas: al cruzar, la policía presente se queda atrás; con busca, la del nivel actual llega a la sala nueva
+// `delay` s de partida después (coche o tanqueta en su boca, primera oleada del nivel; cinta desde el nivel 3).
+export function followInto(delay) {
+  resetPolice();
+  if (world.level >= 1) police.arrivals.push({ t: world.t + delay, level: world.level, follow: true });
+}
+export const followDue = () => { const a = police.arrivals.find(x => x.follow); return a ? a.t : null; };
 
 export const isCop = e => e.kind === 'cop';
 export const aliveCops = () => { let n = 0; for (const e of world.ents) if (e.alive && e.kind === 'cop') n++; return n; };
@@ -27,6 +39,17 @@ export function addHeat(n) {
   world.heatPts += n;
   const l = levelFor(world.heatPts);
   while (world.level < l) levelUp(world.level + 1);
+}
+export function bribe() {
+  if (!world.level) return;
+  const level = --world.level;
+  world.heatPts = level ? HEAT.levels[level - 1] : 0;
+  world.levelStamp = LEVEL_UP_STAMP;
+  police.pending = police.pending.filter(q => q.tier <= level);
+  police.arrivals = police.arrivals.flatMap(a => a.level <= level ? [a] : a.follow && level ? [{ ...a, level }] : []);
+  police.cycle = 0;
+  if (!level) police.waveDue = Infinity;
+  else if (!police.arrivals.length) police.waveDue = Math.min(police.waveDue, world.t + WAVES[level].every);
 }
 export function levelUp(L) {
   world.level = L; world.levelStamp = LEVEL_UP_STAMP; world.heatAny = true;
@@ -75,7 +98,9 @@ export function policeStep(dt) {
   for (let i = 0; i < police.arrivals.length; i++) {
     const a = police.arrivals[i]; if (world.t < a.t) continue;
     police.arrivals.splice(i--, 1);
+    if (!world.level) continue;
     let v;
+    if (a.follow && world.level >= 3 && !world.tape) { world.tape = true; snd('cinta', {}); } // sala nueva: se vuelve a tender
     if (a.level === 5 && !world.tank) { world.tank = true; v = addVehicle('tank', 'E'); }
     else v = addVehicle('car', freeMouth());
     const cyc = WAVES[world.level].cycle, g = cyc[police.cycle % cyc.length];
@@ -87,14 +112,15 @@ export function policeStep(dt) {
     const cyc = WAVES[world.level].cycle, g = cyc[police.cycle % cyc.length];
     if (waveFits(g)) {
       let v = g[0] === 5 ? world.vehicles.find(x => x.kind === 'tank') : null;
-      if (!v) { const p = world.player; v = [...world.vehicles].sort((a, b) => Math.hypot(b.x - p.x, b.y - p.y) - Math.hypot(a.x - p.x, a.y - p.y))[0]; }
+      if (!v) { const p = world.player; v = world.vehicles.filter(x => !(x.out > 0)).sort((a, b) => Math.hypot(b.x - p.x, b.y - p.y) - Math.hypot(a.x - p.x, a.y - p.y))[0]; }
       if (!v) v = addVehicle('car', freeMouth());
-      dispatch(g, v); police.cycle++; police.waveDue = world.t + WAVES[world.level].every;
+      if (!(v.out > 0)) { dispatch(g, v); police.cycle++; police.waveDue = world.t + WAVES[world.level].every; }
     }
   }
   // bajada de agentes de uno en uno
   for (let i = 0; i < police.pending.length; i++) {
     const q = police.pending[i]; if (world.t < q.t) continue;
+    if (q.v.out > 0) continue;
     police.pending.splice(i--, 1);
     // junto al coche, repartidos a lo ancho de la boca para que no salgan apilados
     const ex = exitPoint(q.v), off = (q.slot - (q.size - 1) / 2) * 22;
@@ -190,7 +216,7 @@ export function copStep(e, dt) {
     }
     // pinza: cada agente entra abierto por un lado y cierra recto al final
     if (d > D.stop) { const th = e.side * D.flank * clamp((d - 50) / 120, 0, 1), c = Math.cos(th), s = Math.sin(th); move(e, dx * c - dy * s, dx * s + dy * c, D.v, dt); }
-    else { gait(e, 0, e.v, dt); face(e, dx, dy, dt); if (e.cd <= 0) { e.st = 'warn'; e.stT = 0; e.cd = D.every; e.wx = dx / d; e.wy = dy / d; face(e, dx, dy, dt, true); snd('porra_aviso', { x: e.x }); } }
+    else { gait(e, 0, e.v, dt); face(e, dx, dy, dt); if (e.cd <= 0) { e.st = 'warn'; e.stT = 0; e.cd = D.every; e.wx = d ? dx / d : e.hx; e.wy = d ? dy / d : e.hy; face(e, dx, dy, dt, true); snd('porra_aviso', { x: e.x }); } }
     return;
   }
   if (e.tier === 2) return shooter(e, dt, d, dx, dy, D, () => {
@@ -244,7 +270,7 @@ function shooter(e, dt, d, dx, dy, D, moveFn) {
   const p = world.player;
   if (e.st === 'aim') {
     gait(e, 0, e.v, dt); e.aimT += dt;
-    if (!e.locked) { e.ax = dx / d; e.ay = dy / d; face(e, dx, dy, dt, true); }
+    if (!e.locked) { e.ax = d ? dx / d : e.hx; e.ay = d ? dy / d : e.hy; face(e, dx, dy, dt, true); }
     if (!e.locked && e.aimT >= D.aim - D.lock) {
       // asalto y soldados esperan hasta D.clear s a que ningún cuerpo vivo tape la línea; luego tiran igual
       const q = D.lead ? leadPoint(e.x, e.y, D.lead, D.lock + d / D.speed) : p;
@@ -270,7 +296,7 @@ function shooter(e, dt, d, dx, dy, D, moveFn) {
   const ready = moveFn();
   if (ready && e.cd <= 0) startAim(e);
 }
-export function cancelShot(e) { if (e.tier === 2 && (e.st === 'aim' || e.st === 'burst')) { e.st = 'move'; e.cd = POLICE[2].reload; } }
+export function cancelShot(e) { if (ranged(e) && (e.st === 'aim' || e.st === 'burst')) { e.st = 'move'; e.cd = POLICE[e.tier].reload; } }
 
 function fire(e, D) {
   const a = Math.atan2(e.ay, e.ax) + (random() * 2 - 1) * D.err;
@@ -309,7 +335,7 @@ function riot(e, dt, d, dx, dy, D) {
   const tx = cx + Math.cos(ra) * D.v * 0.25 + nx * idx * D.spacing, ty = cy + Math.sin(ra) * D.v * 0.25 + ny * idx * D.spacing;
   move(e, tx - e.x, ty - e.y, D.v, dt);
   face(e, Math.cos(ra), Math.sin(ra), dt); e.facing = ra;
-  if (d <= D.from && e.cd <= 0) { e.st = 'warn'; e.stT = 0; e.cx = dx / d; e.cy = dy / d; e.facing = Math.atan2(dy, dx); face(e, dx, dy, dt, true); snd('escudo_tambor', { x: e.x }); }
+  if (d <= D.from && e.cd <= 0) { e.st = 'warn'; e.stT = 0; e.cx = d ? dx / d : e.hx; e.cy = d ? dy / d : e.hy; e.facing = Math.atan2(e.cy, e.cx); face(e, dx, dy, dt, true); snd('escudo_tambor', { x: e.x }); }
 }
 // El escudo anula el golpe o la bala cuyo origen esté en los 120° frontales.
 export function shielded(e, fromX, fromY) {

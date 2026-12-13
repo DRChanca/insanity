@@ -406,7 +406,13 @@ function mawF(c,back){
  const out='M0 -101C27 -101 31 -70 29 -40C29 -8 19 11 0 11C-19 11 -29 -8 -29 -40C-31 -70 -27 -101 0 -101Z';
  if(back){
   P(out,grad(-28,0,29,0,120,235,150,40,6),1.8);
-  for(let i=-3;i<=3;i++)L(`M${i*3} -99C${i*10} -70 ${i*10} -20 ${i*5} 9`,i%2?.8:1.5,i%2?10:(i<0?250:60));
+  // La sutura del cráneo debe sobrevivir a la trama en una espalda de apenas 18 px.
+  for(let i=-2;i<=2;i++)L(`M${i*3} -99C${i*12} -70 ${i*12} -20 ${i*5} 8`,i===0?3.6:1.6,i<0?252:4);
+  for(let i=0;i<6;i++){
+   const y=-83+i*14,w=11+6*Math.sin(i*pi/5);
+   L(`M${-w} ${y-6}Q-4 ${y-6} 0 ${y}Q6 ${y-6} ${w} ${y-6}`,2.5,4);
+   L(`M2 ${y+2}Q7 ${y-3} ${w} ${y-3}`,1.9,250)
+  }
   hatch([8,-90,20,-50,14,0],[22,-84,28,-44,22,-4],9);
   for(let s of [-1,1])for(let i=0;i<5;i++){const y=-70+i*16;P(`M${s*27} ${y}L${s*36} ${y+5}L${s*27} ${y+8}Z`,s<0?250:150,.85)}
   P('M14 6C16 26 28 34 34 22C30 24 24 16 23 4Z',grad(14,0,32,0,220,110),1.3);return
@@ -442,7 +448,7 @@ function gait(view,sw,o={}){
   if(run&&f<-.2){ // carrera: la pierna de atrás patea y el pie sube, recogido hacia el eje
    ank=[s*2.5,ground-(sw?30:24)-z*3];knee=[hip[0]+s*5,hip[1]+(back?44:34)];
   }else{
-   ank=[s*(hipW-1+(f<0?-1.6:0)+(sw?0:s<0?-1:3)),ground+z*(run?9:8)*st-(f<0?5*st:0)+(sw?0:s>0?-3:0)];
+   ank=[s*(hipW-1+(f<0?-1.6:0)+(sw?3*st:s<0?-1:3)),ground+z*(run?9:8)*st-(f<0?5*st:0)+(sw?0:s>0?-3:0)];
    const m=mid(hip,ank);knee=[m[0]+s*(f<0?-.5:1.6)+(sw||s<0?0:-4),m[1]+(f<0&&!back?-1:0)];
   }
   type=z>.1?(back?'sole':'plant'):z<-.1?(back?'heel':'tip'):(back?'heel':'plant');
@@ -602,14 +608,16 @@ function playerFB(c,p,{view,sw=0,reach=0}={}){
 }
 function jawFB(c,p,{view,sw=0}={}){
  const {P,L,E,grad,hatch}=burin(c),back=view==='back',caseS=back?1:-1;
- const g=gait(view,sw,{st:.95});
+ const g=gait(view,sw,{st:.95,lean:1.25});
  const cloth=s=>s<0?[110,50,6,0]:[70,24,0,0],tw=g.twist*(back?3:-3);
  g.arms.forEach(a=>{if(a.s===caseS){a.a*=.45;a.z*=.45}});
  figureFB(c,g,{
   legs:lg=>legFB(c,lg,{t:[120,56,0,0],foot:{tone:5}}),
   arm:a=>{
-   const r=armFB(c,a,cloth(a.s),{cuff:240});
-   if(a.s===caseS)at(c,a.wr[0],a.wr[1]+5,1,-a.z*.18-g.hipT,()=>caseF(c,0,7))
+   // El peso separa la cartera de la rodilla. La mano tira del asa en las dos tintas.
+   if(a.s===caseS){a.el[0]+=a.s*5;a.wr[0]+=a.s*10}
+   armFB(c,a,cloth(a.s),{cuff:240});
+   if(a.s===caseS)at(c,a.wr[0],a.wr[1]+5,1,-a.z*.32-g.hipT,()=>caseF(c,0,7))
   },
   body(){
    chest(c,g,()=>{
@@ -837,7 +845,7 @@ function wing(c,long=1){
  },long);
 }
 // Juego de alas por escalón, en vista frontal o dorsal: s = −1 izquierda, 1 derecha.
-const wingSets={1:[[-1,.62,10,-52]],2:[[.62,.74,12,-56]],3:[[-.15,.66,12,-58]],4:[[.12,1.05,13,-56]],5:[[.72,.82,12,-60],[-.02,.92,13,-52],[-.75,.7,12,-44]]};
+const wingSets={1:[[-1.12,.73,10,-52]],2:[[.62,.74,12,-56]],3:[[-.15,.66,12,-58]],4:[[-.28,1.14,13,-56]],5:[[.72,.82,12,-60],[-.02,.92,13,-52],[-.96,.88,12,-44]]};
 function wingsFB(c,tier,shift=0){
  for(const [r,k,x,y] of wingSets[tier])for(const s of [-1,1])at(c,s*x+shift,y,-s*k,r*(-s),()=>wing(c),k);
 }

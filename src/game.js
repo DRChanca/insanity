@@ -1,31 +1,51 @@
 // Bucle y máquina de estados: portada → paseo → ruptura → rojo ⇄ (lucidez → huida → ruptura) → caída
 // → revelación → resultado. Pasos fijos de 1/60 s, máximo 4 por cuadro.
-import { STEP, MAX_STEPS, PLAYER, ATTACK, CONTACT, CHAIN, MADNESS, FLIGHT, HEAT, GORE, WALK, TIMES, BULLET, SNIPER, CIVIL, FIRST_CUSTODIO, POLICE, W } from './config.js';
+import { STEP, MAX_STEPS, PLAYER, CONTACT, CHAIN, MADNESS, FLIGHT, HEAT, GORE, WALK, TIMES, BULLET, SNIPER, CIVIL, POLICE, W, ECSTASY } from './config.js';
 import { world, newPlayer, resetRun } from './world.js';
 import { view, scaleCtx, confine, inField } from './view.js';
 import { joy, takeFired, setEnabled, clearPointers, release } from './input.js';
 import * as E from './entities.js';
 import * as Pz from './police.js';
 import * as G from './gore.js';
+import * as C from './combat.js';
+import * as H from './horde.js';
+import * as L from './loot.js';
+import * as Pw from './powers.js';
+import * as B from './bestial.js';
+import * as X from './ecstasy.js';
 import { drawWorld, freeze, drawSnap, drawConverge, fallen, doublePrint } from './render.js';
 import * as HUD from './hud.js';
-import { setSoak, stageFor, PALS } from './art/cels.js';
+import * as Rooms from './rooms.js'; // salas (docs/ROOMS.md): cuota, salidas, barrido de página, sala activa
+import { setSoak, stageFor } from './art/cels.js';
 import { loadBest, saveBest, introSeen, markIntro, loadAudioPref, saveAudioPref } from './storage.js';
-import { snd, killStack, audio } from './audio/sfx.js';
+import { snd } from './sfxgate.js';
 import { music } from './audio/music.js';
-import { angDiff, clamp, interp, PI } from './util.js';
+import { clamp, interp, PI } from './util.js';
 
 export const app = { paused: false, soundOn: loadAudioPref(), best: loadBest(), seqT: 0, acc: 0, t: 0, result: null, deathInk: 1, skipped: false, debug: false, frameMs: [] };
 let walkEvents = 0, cutDone = false, flightCut = false;
+let roomsLinked = false;
+function ensureRooms() {
+  if (roomsLinked) return;
+  roomsLinked = true;
+  Rooms.linkCombat({ horde: H, loot: L });
+  Rooms.onEnter(Pw.clearScene);
+}
+if (typeof queueMicrotask === 'function') queueMicrotask(ensureRooms);
 
 // ── Transiciones ──
 export function toTitle() {
+  ensureRooms();
+  B.abort(); C.reset();
   world.phase = 'title'; world.ink = 0; app.paused = false; clearPointers(); setEnabled(false);
+  Rooms.reset(); // salas: la portada se imprime sobre la calle
   world.player = newPlayer(view.C.x, view.C.y);
   music.title();
 }
 export function startWalk() {
-  resetRun(); G.clearAll(); E.resetDirector(); Pz.resetPolice(); setSoak(0);
+  ensureRooms();
+  resetRun(); G.clearAll(); C.reset(); Pz.resetPolice(); setSoak(0);
+  Rooms.reset(); // salas: partida nueva en la calle (después de cualquier otro reinicio)
   world.player = newPlayer(view.C.x, view.C.y);
   world.phase = 'walk'; world.ink = 0; world.walkT = 0; world.stress = 0; walkEvents = 0; cutDone = false; app.skipped = false;
   fallen.on = false; clearPointers(); setEnabled(true);
@@ -39,7 +59,7 @@ function startSnap(fromFlight) {
 }
 function endSnap() {
   markIntro();
-  const f = view.field;
+  H.clearGroups();
   if (!app.fromFlight && world.t === 0) {
     // retirar caminantes fuera de campo; los demás, acechantes de su identidad
     for (const e of world.ents) {
@@ -58,23 +78,30 @@ function endSnap() {
     if (app.fromFlight) { world.bonus = FLIGHT.bonus * world.level; world.score += world.bonus; world.bonusT = 1; }
   }
   for (const e of world.ents) E.clearAround(e, WALK.minSep);
+  H.rebuild();
   world.phase = 'red'; world.ink = 1; world.madness = 1; world.madT = 0; world.phaseT = 0; app.acc = 0;
+  X.stop();
 }
 function startLucid() {
+  Pw.clearScene();
   world.phase = 'lucid'; app.seqT = 0;
+  X.stop();
   world.chain = 0; world.chainT = 0; world.frenzy = false;
   world.bullets.length = 0; world.flashes.length = 0; Pz.resetAims();
   freeze(1, 0, app.t);
   music.lucid();
 }
 function startFlight() {
+  H.clearGroups(); L.startFlight();
   world.phase = 'flight'; world.ink = 0; world.flightT = 0; world.phaseT = 0; flightCut = false; app.acc = 0;
   for (const e of world.ents) if (e.kind === 'civil') { e.st = 'flee-start'; e.squash = 1; }
   music.flight(0);
 }
 function die() {
+  B.abort();
   app.deathInk = world.ink;
   world.phase = 'fall'; app.seqT = 0; setEnabled(false); release();
+  X.stop();
   app.best = saveBest(world.score);
   world.bullets.length = 0; world.flashes.length = 0; if (world.sniper) world.sniper.phase = 'idle';
   const pl = world.player; fallen.view = pl.view; fallen.flip = pl.flip; fallen.rot = 0; fallen.sy = 1; fallen.on = false;
@@ -89,11 +116,13 @@ function startReveal() {
 }
 function startResult() {
   world.phase = 'result'; clearPointers();
-  app.result = { score: world.score, best: app.best, kills: world.kills, agents: world.agents, time: world.t };
+  app.result = { score: world.score, best: app.best, kills: world.kills, agents: world.agents, time: world.t, rooms: Rooms.summary() }; // salas: bajas por sala
   music.result();
 }
 function retry() {
-  resetRun(); G.clearAll(); E.resetDirector(); Pz.resetPolice(); setSoak(0); fallen.on = false;
+  ensureRooms();
+  resetRun(); G.clearAll(); C.reset(); Pz.resetPolice(); setSoak(0); fallen.on = false;
+  Rooms.reset(); // salas: el reintento vuelve a la calle (después de cualquier otro reinicio)
   world.player = newPlayer(view.C.x, view.C.y);
   for (const s of [-1, 1]) { const e = E.make('civil', E.civilDef('A'), view.C.x + s * WALK.skipPair, view.C.y); e.entering = 0; e.st = 'walk'; }
   world.walkT = WALK.time; clearPointers(); setEnabled(true);
@@ -102,13 +131,14 @@ function retry() {
 }
 
 // ── Daño al jugador ──
-function shake(amp, dur) { if (view.reduced) return; if (amp >= world.shake.amp * (1 - world.shake.t / (world.shake.dur || 1))) world.shake = { amp, t: 0, dur }; }
+const protectedMode = () => X.S.active || C.busy();
 function hurt(dmg, fx, fy, kind, hx = 0, hy = 1, src = kind) {
+  if (protectedMode()) return false;
   const p = world.player;
   app.src = src; // última fuente de daño (causa de la caída)
   if (app.god) dmg = 0;
   p.life -= dmg; p.hurtT = 0;
-  shake(...GORE.hurtShake);
+  C.shake(...GORE.hurtShake);
   if (kind === 'contact') {
     let dx = p.x - fx, dy = p.y - fy, l = Math.hypot(dx, dy);
     if (l < 1e-6) { dx = hx; dy = hy; l = Math.hypot(dx, dy) || 1; }
@@ -122,101 +152,40 @@ function hurt(dmg, fx, fy, kind, hx = 0, hy = 1, src = kind) {
   return false;
 }
 
-// ── Ataque automático ──
-function attack() {
-  const p = world.player;
-  let best = null, bd = Infinity;
-  for (const e of world.ents) {
-    if (!e.alive || e.entering > 0 || e.kind === 'walker') continue;
-    const d = Math.hypot(e.x - p.x, e.y - p.y);
-    if (d <= ATTACK.range && (d < bd || (d === bd && e.order < best.order))) { best = e; bd = d; }
-  }
-  if (!best) return;
-  const dir = Math.atan2(best.y - p.y, best.x - p.x);
-  E.face(p, Math.cos(dir), Math.sin(dir), 0, true); p.strikeT = 0; world.strike = { dir, t: 0 };
-  p.combo = world.t - p.lastHit < ATTACK.comboGap ? p.combo + 1 : 1; p.lastHit = world.t;
-  const dmg = p.combo % 3 === 0 ? ATTACK.dmgThird : ATTACK.dmg;
-  const killed = []; let shieldOnly = true, cat = 0;
-  for (const e of world.ents) {
-    if (!e.alive || e.entering > 0 || e.kind === 'walker') continue;
-    const d = Math.hypot(e.x - p.x, e.y - p.y);
-    if (d > ATTACK.range || Math.abs(angDiff(Math.atan2(e.y - p.y, e.x - p.x), dir)) > ATTACK.sector / 2 + 1e-9) continue;
-    if (Pz.shielded(e, p.x, p.y)) { E.knock(e, e.x - p.x, e.y - p.y, 5); snd('golpe_escudo', { x: e.x }); continue; }
-    shieldOnly = false;
-    const prev = e.hp; e.hp -= dmg; e.hurtT = 0;
-    if (e.hp <= 0) { killed.push({ e, prev, d }); continue; }
-    E.knock(e, e.x - p.x, e.y - p.y, e.type === 'C' || e.tier === 3 ? 5 : 15);
-    E.hitCancel(e); Pz.cancelShot(e);
-    G.impact(e.x, e.y, Math.atan2(e.y - p.y, e.x - p.x), world.t * 1000 + e.id | 0);
-  }
-  if (!shieldOnly) snd(p.combo % 3 === 0 ? 'golpe_fuerte' : 'golpe', { kills: killed.length });
-  killed.sort((a, b) => a.d - b.d || a.e.id - b.e.id);
-  const stack = [];
-  killed.forEach((k, i) => {
-    const e = k.e; e.alive = false;
-    world.chain++; world.chainT = CHAIN.time;
-    const m = Math.min(CHAIN.maxMult, 1 + Math.floor(world.chain / CHAIN.per));
-    const prevM = Math.min(CHAIN.maxMult, 1 + Math.floor((world.chain - 1) / CHAIN.per));
-    if (m > prevM) snd('cadena_sube', { m });
-    world.score += e.pts * m;
-    const agent = e.kind === 'cop' || e.uniform;
-    p.life = Math.min(PLAYER.life, p.life + (agent ? PLAYER.healAgent : PLAYER.healCivil));
-    world.kills++; if (agent) world.agents++;
-    world.madness = Math.min(1, world.madness + (agent ? MADNESS.agent : MADNESS.civil));
-    if (!world.frenzy && world.chain >= CHAIN.frenzyFrom) { world.frenzy = true; snd('frenesi_entra'); music.frenzy(true); }
-    const v = variantOf(e, dmg, k.prev, p);
-    G.kill({ x: e.x, y: e.y, dir: Math.atan2(e.y - p.y, e.x - p.x), type: gType(e), variant: v.variant, seed: world.kills * 7919 + e.id, side: v.side, frenzy: world.frenzy, remate: world.frenzy, over: dmg - k.prev });
-    stack.push({ e, variant: v.variant, rank: i });
-    cat = Math.max(cat, world.frenzy ? 3 : v.variant === 'desgarro' ? 2 : 1);
-    Pz.addHeat(agent ? HEAT.agent : HEAT.civil);
-    if (v.variant === 'desgarro' || world.frenzy) { world.doubleT = view.reduced ? 0 : GORE.doubleTime; G.lensBurst(world.kills * 31); }
-  });
-  if (stack.length) killStack(stack, world.frenzy);
-  const st = stageFor(world.kills); setSoak(st);
-  world.hitstop = Math.max(world.hitstop, GORE.hitstop[cat]);
-  const [amp, dur] = GORE.shake[cat]; shake(amp, dur);
-  if (cat) music.duck(cat >= 2 || world.frenzy ? 'rip' : 'kill', stack.length);
-  p.cd = world.frenzy ? ATTACK.cooldownFrenzy : ATTACK.cooldown; // recarga tras resolver el sector
-}
-const gType = e => (e.kind === 'cop' ? 4 + e.tier : e.uniform ? 5 : e.k);
-function variantOf(e, dmg, prev, p) {
-  let dx = e.x - p.x, dy = e.y - p.y; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
-  const dot = dx * e.hx + dy * e.hy, n = -dy * e.hx + dx * e.hy;
-  let variant = dot <= GORE.frontalDot ? 'frontal' : 'lateral';
-  if (dmg - prev >= GORE.ripExcess || world.frenzy) variant = 'desgarro';
-  return { variant, side: n < 0 ? -1 : 1 };
-}
 // Baja por bala policial: queda en la calle, sin puntos, busca ni cadena.
 function bulletKill(e, a) {
   e.alive = false;
-  G.kill({ x: e.x, y: e.y, dir: a, type: gType(e), variant: 'lateral', seed: 50000 + e.id, side: 1, bullet: true });
+  G.kill({ x: e.x, y: e.y, dir: a, type: C.gType(e), variant: 'lateral', seed: 50000 + e.id, side: 1, bullet: true });
+  C.onBulletKill(e);
   snd('baja_bala', { x: e.x, cop: e.kind === 'cop' });
 }
 
 // ── Balas ──
 let whizT = 0, whizN = 0;
-function bodiesHit(x, y, owner) {
-  const p = world.player;
-  if (Math.hypot(p.x - x, p.y - y) <= p.r + BULLET.r) return p;
-  for (const e of world.ents) if (e.alive && e !== owner && !(e.entering > 0) && e.kind !== 'walker' && Math.hypot(e.x - x, e.y - y) <= e.r + BULLET.r) return e;
-  return null;
-}
 function bulletsStep(dt) {
   const p = world.player;
+  const protectedNow = protectedMode();
   whizT -= dt; if (whizT <= 0) { whizT = 0.1; whizN = 0; }
   for (let i = world.bullets.length - 1; i >= 0; i--) {
     const b = world.bullets[i], n = 2;
     let gone = false;
     for (let s = 0; s < n && !gone; s++) {
       b.x += b.vx * dt / n; b.y += b.vy * dt / n;
-      const h = bodiesHit(b.x, b.y, b.owner);
-      if (h === p) {
+      if (!b.player && X.S.active && Math.hypot(p.x - b.x, p.y - b.y) <= p.r + BULLET.r + 6) {
+        gone = true;
+        break;
+      }
+      if (!b.player && !protectedNow && Math.hypot(p.x - b.x, p.y - b.y) <= p.r + BULLET.r) {
+        if (C.reflect(b)) break;
         if (p.invuln > 0 || p.bulletImm > 0) continue;
         p.x += Math.cos(b.a) * BULLET.push; p.y += Math.sin(b.a) * BULLET.push; confine(p);
         p.bulletImm = BULLET.immunity; snd('bala_jugador'); gone = true;
         if (hurt(b.dmg, b.x, b.y, 'bullet', 0, 1, 'cop' + (b.owner ? b.owner.tier : 0))) return;
-      } else if (h) {
+      } else {
+        const h = H.hitAt(b.x, b.y, BULLET.r, b.owner);
+        if (!h) continue;
         gone = true;
+        if (b.player) { C.playerBullet(b, h); continue; }
         if (Pz.shielded(h, b.x - b.vx, b.y - b.vy)) { snd('bala_escudo', { x: h.x }); continue; }
         h.hp -= b.dmg; h.hurtT = 0; snd('bala_cuerpo', { x: h.x });
         if (h.hp <= 0) bulletKill(h, b.a); else G.impact(h.x, h.y, b.a, h.id * 13 + i);
@@ -229,14 +198,51 @@ function bulletsStep(dt) {
 }
 function sniperShot(s) {
   const p = world.player, l = Math.hypot(s.ax, s.ay), ux = s.ax / l, uy = s.ay / l;
+  if (!l) return;
   let best = null, bt = Infinity;
   const test = e => { const t = (e.x - s.ox) * ux + (e.y - s.oy) * uy; if (t <= 0) return; const d = Math.abs((e.x - s.ox) * uy - (e.y - s.oy) * ux); if (d <= e.r + BULLET.r && t < bt) { bt = t; best = e; } };
-  test(p); for (const e of world.ents) if (e.alive && !(e.entering > 0) && e.kind !== 'walker') test(e);
-  if (best === p) { if (p.invuln <= 0 && p.bulletImm <= 0) { p.bulletImm = BULLET.immunity; snd('bala_jugador', { sniper: true }); hurt(SNIPER.dmg, s.ox, s.oy, 'sniper', 0, 1, 'sniper'); } }
+  if (!protectedMode()) test(p);
+  for (const e of world.ents) if (e.alive && !(e.entering > 0) && e.kind !== 'walker') test(e);
+  if (best === p) { if (!C.reflectSniper() && p.invuln <= 0 && p.bulletImm <= 0) { p.bulletImm = BULLET.immunity; snd('bala_jugador', { sniper: true }); hurt(SNIPER.dmg, s.ox, s.oy, 'sniper', 0, 1, 'sniper'); } }
   else if (best) { best.hp -= SNIPER.dmg; if (best.hp <= 0) bulletKill(best, Math.atan2(uy, ux)); else G.impact(best.x, best.y, Math.atan2(uy, ux), best.id); }
 }
 
 // ── Paso de simulación ──
+function beginEcstasy() {
+  if (app.paused || C.busy() || Rooms.transitioning() || !X.start()) return false;
+  const p = world.player;
+  p.push = null; p.cd = 0;
+  world.hitstop = world.doubleT = 0;
+  world.shake = { amp: 0, t: 0, dur: 0 };
+  G.clearLens(); Pw.clearScene();
+  B.S.stamp = null; B.S.flash = 0;
+  app.acc = 0;
+  return true;
+}
+
+function exitEcstasyGrace() {
+  const p = world.player;
+  if (!p) return;
+  p.invuln = Math.max(p.invuln, ECSTASY.exitGrace);
+  const clear2 = ECSTASY.exitClear * ECSTASY.exitClear;
+  world.bullets = world.bullets.filter(b => b.player || (b.x - p.x) ** 2 + (b.y - p.y) ** 2 >= clear2);
+  for (const e of world.ents) {
+    if (!e.alive || e.kind === 'walker') continue;
+    const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
+    if (d < ECSTASY.exitPush) {
+      const push = Math.max(14, ECSTASY.exitPush - d + 8);
+      E.knock(e, d > 1e-6 ? dx : (e.id % 2 ? 1 : -1), d > 1e-6 ? dy : 0, push);
+    }
+  }
+  Pz.resetAims();
+}
+
+function fireBestial() {
+  if (app.paused || Rooms.transitioning() || !C.button('bestial')) return false;
+  Pw.clearScene(); app.acc = 0;
+  return true;
+}
+
 function movePlayer(dt, speed, red) {
   const p = world.player;
   if (p.push) {
@@ -261,7 +267,9 @@ function movePlayer(dt, speed, red) {
 }
 
 function runStep(dt, red) {
-  const p = world.player;
+  const p = world.player, black = X.S.active, bestial = C.busy();
+  // El atrezo confina los centros al campo. En interiores, la gente que huye sale al alcanzarlo.
+  const indoorFlight = !red && Rooms.current()?.props?.some(prop => prop.solid !== false);
   world.t += dt; world.phaseT += dt;
   p.cd -= dt; p.invuln -= dt; p.bulletImm -= dt; p.strikeT += dt; p.hurtT += dt;
   if (world.strike) world.strike.t += dt;
@@ -269,17 +277,20 @@ function runStep(dt, red) {
   if (red && world.chain > 0) {
     world.chainT -= dt;
     if (world.chainT <= 0) {
-      const m = Math.min(CHAIN.maxMult, 1 + Math.floor(world.chain / CHAIN.per));
+      const m = C.mult(world.chain);
       if (world.frenzy) { world.frenzy = false; snd('frenesi_sale'); music.frenzy(false); } else if (m >= 2) snd('cadena_pierde');
       world.chain = 0; world.chainT = 0;
     }
   }
-  if (red && world.level >= 1) { world.madT += dt; world.madness -= MADNESS.drain * (1 + world.madT / MADNESS.accel) * dt; }
-  E.directorStep(dt, !red);
+  if (red && !black && !bestial && world.level >= 1) { world.madT += dt; world.madness -= MADNESS.drain * (1 + world.madT / MADNESS.accel) * dt; }
+  H.directorStep(dt, !red);
   Pz.policeStep(dt);
   const shot = Pz.sniperStep(dt);
   const ox = p.x, oy = p.y;
-  movePlayer(dt, PLAYER.speed, red);
+  if (!bestial) {
+    const speed = PLAYER.speed * L.speedMul() * (black ? ECSTASY.speed : 1);
+    if (!red || black || !C.moveOverride(dt)) movePlayer(dt, speed, red);
+  }
   p.vx += ((p.x - ox) / dt - p.vx) * 0.3; p.vy += ((p.y - oy) / dt - p.vy) * 0.3; // velocidad suavizada (puntería con adelanto)
   for (const e of world.ents) {
     if (!e.alive) continue;
@@ -287,23 +298,28 @@ function runStep(dt, red) {
     if (e.entering > 0) { e.entering -= dt; if (e.entering <= 0) e.entering = 0; continue; }
     if (e.kb) continue;
     if (e.kind === 'cop') Pz.copStep(e, dt);
-    else if (red) E.civilRed(e, dt);
-    else E.civilFlight(e, dt);
+    else if (!H.groupStep(e, dt, !red)) {
+      if (red) E.civilRed(e, dt);
+      else E.civilFlight(e, dt);
+    }
     if (e.kind === 'cop' || red) confine(e);
+    else if (indoorFlight && !inField(e.x, e.y)) { e.alive = false; e.gone = true; }
   }
-  E.separate();
+  H.separate(!red);
   E.stepKnockAll(dt);
-  if (red && p.cd <= 0) attack();
-  world.ents = world.ents.filter(e => e.alive);
+  Rooms.collide(); // salas: atrezo sólido
+  H.rebuild(); // consultas con las posiciones finales, tras separación, retrocesos y atrezo
+  C.step(dt, red);
+  if (red && !bestial && (black || p.cd <= 0)) C.strike();
   // contacto: sólo el más cercano daña
-  if (p.invuln <= 0) {
+  if (!protectedMode() && p.invuln <= 0) {
     let best = null, bd = Infinity;
-    for (const e of world.ents) {
+    for (const e of H.gather(p.x, p.y, p.r + 24)) {
       if (e.entering > 0) continue;
       const civ = e.kind === 'civil' && red, charge = e.kind === 'cop' && e.tier === 3 && e.st === 'charge';
       if (!civ && !charge) continue;
       const d = Math.hypot(e.x - p.x, e.y - p.y);
-      if (d <= e.r + p.r && d < bd) { bd = d; best = e; }
+      if (d <= e.r + p.r && (d < bd || (d === bd && e.order < best.order))) { bd = d; best = e; }
     }
     if (best) {
       const dmg = best.kind === 'cop' ? POLICE[3].dmg : best.dmg;
@@ -312,14 +328,18 @@ function runStep(dt, red) {
       if (hurt(dmg, best.x, best.y, 'contact', best.hx, best.hy, best.kind === 'cop' ? 'cop3' : 'civ' + best.type)) return;
     }
   }
-  for (const e of world.ents) if (e.strike) {
+  for (const e of world.ents) if (e.alive && e.strike) {
     e.strike = false;
-    if (p.invuln <= 0) { snd('porra_golpe', { x: e.x }); snd('dano_jugador'); if (hurt(POLICE[1].dmg, e.x, e.y, 'contact', e.hx, e.hy, 'cop1')) return; }
+    if (!protectedMode() && p.invuln <= 0) { snd('porra_golpe', { x: e.x }); snd('dano_jugador'); if (hurt(POLICE[1].dmg, e.x, e.y, 'contact', e.hx, e.hy, 'cop1')) return; }
   }
   bulletsStep(dt); if (world.phase === 'fall') return;
   if (shot) { sniperShot(shot); if (world.phase === 'fall') return; }
+  world.ents = world.ents.filter(e => e.alive);
   G.update(dt);
-  if (red && world.madness <= 0 && world.phase === 'red') { world.madness = 0; startLucid(); }
+  if (black || bestial) return;
+  if (red && beginEcstasy()) return;
+  if (red && world.madness <= 0) { world.madness = 0; startLucid(); return; }
+  Rooms.step(dt);
 }
 
 function walkStep(dt) {
@@ -352,7 +372,8 @@ function buttons() {
     }
     if (id === 'start' && world.phase === 'title') { snd('ui_empezar'); startWalk(); }
     else if (id === 'skip' && world.phase === 'walk') { snd('ui_toque'); world.stress = 1; app.skipped = true; music.skip(); startSnap(false); }
-    else if (id === 'pause' && (world.phase === 'red' || world.phase === 'flight')) pauseGame(true);
+    else if (id === 'pause' && ['red', 'lucid', 'flight'].includes(world.phase)) pauseGame(true);
+    else if (id === 'bestial') fireBestial();
     else if (id === 'retry' && world.phase === 'result') { snd('ui_toque'); retry(); }
     else if (id === 'home' && world.phase === 'result') { snd('ui_toque'); toTitle(); }
   }
@@ -378,12 +399,14 @@ function followResize() {
   for (const e of world.ents) { pt(e, 'tx', 'ty'); pt(e, 'sx', 'sy'); }
   for (const f of world.flashes) pt(f, 'x', 'y');
   pt(world.sniper, 'ox', 'oy');
+  H.resize(pt); L.resize(pt); H.rebuild();
   Pz.placeVehicles();
   lastPlay = { ...to };
 }
 
 // ── Cuadro ──
 export function tick(dt) {
+  ensureRooms();
   buttons();
   followResize();
   if (app.paused || view.landscape || app.freeze) return;
@@ -392,25 +415,43 @@ export function tick(dt) {
   if (world.shake.dur) { world.shake.t += dt; if (world.shake.t >= world.shake.dur) world.shake = { amp: 0, t: 0, dur: 0 }; }
   if (world.doubleT > 0) world.doubleT -= dt;
   G.updateLens(dt);
+  if (Rooms.transitioning()) {
+    X.stop(); B.abort();
+    Rooms.transStep(dt); app.acc = 0; music.update(dt); return;
+  }
   if (ph === 'walk' || ph === 'red' || ph === 'flight') {
     setEnabled(true);
-    app.acc += dt; let n = 0;
+    if (ph === 'red' && beginEcstasy()) { music.update(dt); return; }
+    const black = X.S.active;
+    const visible = black ? Math.min(dt, ECSTASY.time - X.S.t) : dt;
+    const wasBestial = C.busy();
+    const scale = black ? 1 : C.timeScale(dt);
+    if (!wasBestial && C.busy()) { Pw.clearScene(); app.acc = 0; }
+    if (wasBestial && !C.busy() && ph === 'red' && beginEcstasy()) { music.update(dt); return; }
+    app.acc += visible * scale; let n = 0;
     while (app.acc >= STEP && n < MAX_STEPS) {
       app.acc -= STEP; n++;
-      if (world.hitstop > 0) { world.hitstop -= STEP; continue; } // congelación: nada se mueve
+      if (!black && world.hitstop > 0) { world.hitstop -= STEP; continue; } // congelación: nada se mueve
       if (world.phase === 'walk') walkStep(STEP);
       else if (world.phase === 'red') runStep(STEP, true);
       else if (world.phase === 'flight') {
         runStep(STEP, false);
-        if (world.phase !== 'flight') break;
+        if (world.phase !== 'flight' || Rooms.transitioning()) break;
         world.flightT += STEP;
         music.flight(world.flightT);
         if (world.flightT >= FLIGHT.cut && !flightCut) { flightCut = true; music.flightCut(); }
         if (world.flightT >= FLIGHT.time) { startSnap(true); break; }
       }
-      if (world.phase !== ph) break;
+      if (world.phase !== ph || Rooms.transitioning() || X.S.active !== black) break;
     }
     if (n >= MAX_STEPS) app.acc = 0; // descartar retraso sobrante
+    if (black && X.S.active) {
+      X.advance(visible);
+      if (!X.S.active) {
+        exitEcstasyGrace();
+        app.acc = 0;
+      }
+    }
   } else if (ph === 'snap') {
     app.seqT += dt;
     if (app.seqT >= TIMES.snap) endSnap();
@@ -448,7 +489,7 @@ export function draw() {
   else {
     // vibración: paseo y huida con la tabla del paseo; sacudida por golpe con atenuación lineal
     let sx = 0, sy = 0;
-    if (!view.reduced) {
+    if (!view.reduced && !X.S.active && !Rooms.transitioning()) {
       let amp = 0;
       if (ph === 'walk') amp = interp(WALK.shake, world.walkT);
       if (ph === 'flight') amp = shakeForStress(world.flightT / FLIGHT.time);
@@ -456,9 +497,11 @@ export function draw() {
       sx = amp * Math.sin(2 * PI * WALK.shakeHz[0] * app.t); sy = amp * Math.sin(2 * PI * WALK.shakeHz[1] * app.t);
     }
     c.save(); c.translate(sx, sy);
-    drawWorld(c, world.ink, app.t, { static: ph === 'reveal' || ph === 'result' });
+    if (Rooms.transitioning()) Rooms.drawTransition(c, world.ink, app.t); // salas: barrido de página
+    else drawWorld(c, world.ink, app.t, { static: ph === 'reveal' || ph === 'result' });
     if (world.doubleT > 0) doublePrint(c); // una copia del lienzo, no un segundo dibujo del mundo (render.js)
     c.restore();
+    if (ph === 'reveal' || ph === 'result') Rooms.drawReveal(c, ph === 'result' ? 99 : app.seqT); // salas: chiste de la revelación
     if (ph === 'walk') { HUD.walkHUD(c, world.stress, introSeen()); HUD.hint(c, world.walkT < WALK.hint ? 1 : 0); }
     if (ph === 'red' || ph === 'flight') HUD.runHUD(c, world.ink, app.t);
     if (ph === 'fall') HUD.runHUD(c, world.ink, app.t, clamp(1 - (app.seqT - 0.12) / 0.6, 0, 1));
@@ -481,11 +524,29 @@ function shakeForStress(s) {
 // ── Depuración (sólo con ?debug) ──
 export const debug = {
   heat(level) { const pts = level ? HEAT.levels[level - 1] : 0; if (world.heatPts < pts) Pz.addHeat(pts - world.heatPts); },
-  time(t) { world.t = t; E.director.next = t; },
+  time(t) { world.t = t; H.syncTime(); },
   madness(v = 0) { world.madness = v; },
   life(v) { world.player.life = v; },
-  kills(n) { world.kills = n; setSoak(stageFor(n)); },
+  kills(n) { world.kills = n; setSoak(stageFor(n)); Pw.check(); },
+  ecstasy(on = true) {
+    if (!on) return X.stop();
+    if (X.S.active) return false;
+    X.charge(ECSTASY.kills);
+    return beginEcstasy();
+  },
+  ecstasyCharge(n = ECSTASY.kills) { if (!X.S.active) X.charge(n); return X.S.charge; },
+  ecstasyState() { return { ...X.S }; },
+  horde(n) { H.force(n); H.rebuild(); },
+  group(form) { return H.spawnGroup(form); },
+  power(n) { Pw.grant(n); },
+  loot(type, dx, dy) { return L.TYPES.includes(type) ? L.spawn(type, dx, dy) : null; },
+  rage() { B.fill(); },
+  bestial() { if (Rooms.transitioning()) return false; B.fill(); return fireBestial(); },
   god(on = true) { app.god = on; },
   freeze(on = true) { app.freeze = on; },
   die() { if (['red', 'flight'].includes(world.phase)) { world.player.life = 0; die(); } },
+  // Salas (docs/ROOMS.md «Depuración»): de la portada o el paseo directo a la ruptura; cruce inmediato; salidas.
+  play() { if (world.phase === 'title') startWalk(); if (world.phase === 'walk') { world.stress = 1; app.skipped = true; music.skip(); startSnap(false); } },
+  room(id, side) { return !protectedMode() && Rooms.debug.go(id, side); },
+  exits() { Rooms.debug.open(); },
 };

@@ -46,10 +46,12 @@ let onGesture = null;
 export function setGestureHook(fn) { onGesture = fn; }
 
 export function initInput(canvas) {
+  // Los formularios de clasificación gestionan sus propios gestos y teclado.
+  const outsideGame = e => e.target instanceof Element && e.target.closest('dialog, form, input, button, textarea, [role="dialog"], [contenteditable]');
   const opts = { passive: false };
   const capture = id => { try { canvas.setPointerCapture(id); } catch (_) { /* puntero ya liberado */ } };
   window.addEventListener('pointerdown', e => {
-    if (e.button > 0) return;                     // botón derecho o central del ratón
+    if (outsideGame(e) || e.button > 0) return;                     // botón derecho o central del ratón
     if (e.cancelable) e.preventDefault();
     if (view.landscape) return;
     const p = toLogical(e.clientX, e.clientY), b = hit(p);
@@ -74,16 +76,16 @@ export function initInput(canvas) {
     }
     if (e.pointerId === joy.id) release();
   };
-  window.addEventListener('pointerup', e => { if (e.cancelable) e.preventDefault(); end(e, false); }, opts);
+  window.addEventListener('pointerup', e => { if (!outsideGame(e) && e.cancelable) e.preventDefault(); end(e, false); }, opts);
   // Gesto del sistema (borde, barra de inicio, notificaciones), llamada o palma rechazada.
   window.addEventListener('pointercancel', e => end(e, true));
   canvas.addEventListener('lostpointercapture', e => { if (e.pointerId === joy.id) release(); });
   window.addEventListener('blur', () => { release(); presses.clear(); });
   // Sin desplazamiento, zum, doble toque, lupa, menú contextual ni selección.
   for (const t of ['contextmenu', 'selectstart', 'dragstart', 'gesturestart', 'gesturechange', 'dblclick'])
-    document.addEventListener(t, e => e.preventDefault(), opts);
+    document.addEventListener(t, e => { if (!outsideGame(e)) e.preventDefault(); }, opts);
   for (const t of ['touchstart', 'touchmove'])
-    document.addEventListener(t, e => { if (e.cancelable) e.preventDefault(); }, opts);
+    document.addEventListener(t, e => { if (!outsideGame(e) && e.cancelable) e.preventDefault(); }, opts);
 }
 
 export { view };

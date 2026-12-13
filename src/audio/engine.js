@@ -5,39 +5,131 @@ export const A = {
   ctx: null, on: true, lowQ: false, nodes: {}, noise: {}, curves: {},
   voices: [],          // voces de un disparo del reparto (§2.2)
   beds: new Set(),     // voces fuera del reparto (latidos, ruptura, caída…): se paran con killAll
-  caps: { gore: 12, armas: 6, golpe: 3, presencia: 3, pasos: 2 }, pool: 24,
+  // Ampliación 2: con 60 enemigos y matanzas en masa, reserva 28 y gore 14; botín y poderes con plaza propia (§2.2).
+  caps: { gore: 14, armas: 6, golpe: 3, presencia: 3, pasos: 2, botin: 3, poder: 2 }, pool: 28,
   listeners: [], hooks: {}, hush: false, going: false, gen: 0,
+  paused: false,       // pausa del juego (o pérdida de visibilidad): nada reanuda el contexto salvo «Continuar»
+  tag: null,           // <audio> mudo en bucle: sólo en iOS sin navigator.audioSession (§2.3)
+  diag: { gesture: '-', gestureAt: 0, resume: '-', resumeErr: '', created: '', session: '-' },
   stats: { voices: 0, stolen: 0, dropped: 0, peakLive: 0 },
 };
 
-const CAT_BUS = { gore: 'gore', armas: 'armas', golpe: 'cuerpo', presencia: 'ambiente', pasos: 'cuerpo', ui: 'ui' };
+const CAT_BUS = { gore: 'gore', armas: 'armas', golpe: 'cuerpo', presencia: 'ambiente', pasos: 'cuerpo', ui: 'ui', botin: 'ui', poder: 'cuerpo', bestia: 'bestia' };
 export const MASTER = 0.70;   // medido: con 0,85 el limitador (ganancia de compensación automática ≈ +3,4 dB) trabajaba casi siempre (AUDIO 5.1)
+const DEBUG = typeof location !== 'undefined' && /[?&]debug\b/.test(location.search);
 
 export function now() { return A.ctx ? A.ctx.currentTime : 0; }
 export const running = () => !!(A.ctx && A.on && A.ctx.state === 'running');
 
-// Crear y desbloquear dentro del gesto (síncrono). Sirve para «Empezar», «Sonido · Sí» y «Toca para entrar».
+// Sesión de audio «playback» (Safari 16.4+): así el juego suena con el interruptor de silencio del iPhone puesto,
+// siempre respetando la opción de sonido del juego (A.on). Con «ambient» Web Audio quedaba muda en modo silencio.
+// Se fija antes de crear el contexto y se repite en cada gesto (iOS puede devolverla a «auto» tras una interrupción).
+function setSession() {
+  if (!A.on) return;
+  try {
+    const s = typeof navigator !== 'undefined' && navigator.audioSession;
+    if (s) { if (s.type !== 'playback') s.type = 'playback'; A.diag.session = s.type; }
+    else A.diag.session = 'n/a';
+  } catch (e) { A.diag.session = 'err'; }
+}
+function resetSession() {
+  try {
+    const s = typeof navigator !== 'undefined' && navigator.audioSession;
+    if (s && s.type === 'playback') { s.type = 'ambient'; A.diag.session = s.type; }
+  } catch (e) { /* */ }
+}
+// En iOS (incluidas versiones con navigator.audioSession, que en Safari/PWA a veces no despiertan el canal de
+// reproducción solo con Web Audio), un <audio> no silenciado con WAV PCM de silencio digital en bucle activa el
+// canal multimedia en modo silencio. Sólo se crea y suena si A.on && !A.paused && !A.going; se pausa al pausar,
+// al ocultar la pestaña o al apagar el sonido del juego (§2.3).
+const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+function silentTag(play) {
+  if (!IOS || typeof document === 'undefined') return;
+  if (!play) {
+    if (A.tag) { try { if (!A.tag.paused) A.tag.pause(); } catch (e) { /* */ } }
+    return;
+  }
+  if (!A.on || A.going || A.paused) return;
+  if (!A.tag) {
+    // WAV PCM 16-bit mono a 8 kHz de 0,1 s de silencio digital exacto (todo ceros, 1644 bytes).
+    const samples = 800, dataBytes = samples * 2, b = new Uint8Array(44 + dataBytes), v = new DataView(b.buffer);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) b[o + i] = s.charCodeAt(i); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + dataBytes, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 16000, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, dataBytes, true);
+    let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    const el = document.createElement('audio');
+    el.src = 'data:audio/wav;base64,' + btoa(s);
+    el.loop = true; el.preload = 'auto'; el.playsInline = true; el.muted = false; el.volume = 1;
+    el.disableRemotePlayback = true;
+    el.setAttribute('playsinline', ''); el.setAttribute('webkit-playsinline', ''); el.setAttribute('x-webkit-airplay', 'deny');
+    A.tag = el;
+  }
+  try {
+    if (A.tag.paused) {
+      const p = A.tag.play();
+      if (p && p.then) p.then(() => { A.diag.tag = 'ok'; }, () => { A.diag.tag = 'blocked'; });
+    }
+  } catch (e) { A.diag.tag = 'err'; }
+}
+export const tagPause = () => silentTag(false);
+// Reanudar y registrar el resultado (la promesa de resume() se ignoraba: en el teléfono no había forma de saber si falló).
+function resumeCtx(why) {
+  const c = A.ctx; if (!c) return;
+  A.diag.resume = why + '…';
+  try { const p = c.resume(); if (p && p.then) p.then(() => { A.diag.resume = why + ':ok'; }, e => { A.diag.resume = why + ':fallo'; A.diag.resumeErr = String((e && e.name) || e); }); }
+  catch (e) { A.diag.resume = why + ':excepción'; A.diag.resumeErr = String((e && e.name) || e); }
+}
+// Búfer mudo de 1 muestra: el desbloqueo clásico de WebKit.
+function poke() { try { const b = A.ctx.createBuffer(1, 1, A.ctx.sampleRate), s = A.ctx.createBufferSource(); s.buffer = b; s.connect(A.ctx.destination); s.start(); } catch (e) { /* */ } }
+
+// Crear y desbloquear dentro del gesto (síncrono). Sirve para «Empezar», «Sonido · Sí», «Toca para entrar» y «Continuar».
 export function unlock() {
   if (!A.on) return false;
+  // Quitar la marca de pausa antes de reanudar: si onstatechange corre enseguida al volver de pausa o «Volver al inicio»,
+  // no debe volver a suspender el contexto recién desbloqueado.
+  A.paused = false; A.going = false; A.unlockedAt = performance.now(); A.gen++;
+  setSession();
   if (!A.ctx) {
-    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
-    // Antes de crear el contexto: sesión «ambient» para respetar el interruptor de silencio del iPhone.
-    try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) { /* opcional */ }
-    try { A.ctx = new AC({ sampleRate: 44100, latencyHint: 'interactive' }); } catch (e) { A.ctx = new AC(); }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { A.diag.created = 'sin Web Audio'; return false; }
+    try { A.ctx = new AC({ sampleRate: 44100, latencyHint: 'interactive' }); A.diag.created = '44100'; } catch (e) { A.ctx = new AC(); A.diag.created = 'nativa'; }
+    // iOS devuelve el contexto a «running» al acabar una llamada aunque el juego siga en pausa: se vuelve a suspender.
+    A.ctx.onstatechange = () => { const c = A.ctx; if (c && (A.paused || !A.on) && c.state === 'running') { silentTag(false); try { c.suspend(); } catch (e) { /* */ } } };
     build();
     for (const f of A.listeners) f();
     // La catedral del coro de portada (5,5 s estéreo) se genera fuera del gesto y antes del impacto.
     setTimeout(() => { if (!A.cathedral && A.ctx) A.cathedral = irBuffer(5.5, 0.8, 0.22, 4321); }, 0);
   }
-  A.going = false; A.unlockedAt = performance.now(); A.gen++;
-  if (A.ctx.state !== 'running') { try { A.ctx.resume(); } catch (e) { /* */ } }
-  const b = A.ctx.createBuffer(1, 1, A.ctx.sampleRate), s = A.ctx.createBufferSource();
-  s.buffer = b; s.connect(A.ctx.destination); s.start();
+  if (A.ctx.state !== 'running') resumeCtx('gesto');
+  poke(); silentTag(true);
   return true;
+}
+export function resumeAudio(why = 'reanudar') {
+  if (!A.ctx || !A.on || A.going) return false;
+  A.paused = false; A.gen++;
+  setSession();
+  if (A.ctx.state !== 'running') resumeCtx(why);
+  poke(); silentTag(true);
+  return true;
+}
+// Segunda red de seguridad (§2.3): el juego desbloquea en `pointerup`; en iOS el gesto que despierta Web Audio o
+// el <audio> mudo puede ser `touchstart` o `touchend` (y con touchstart anulado no hay `click`). En cualquier gesto
+// confiable, si hay contexto, el sonido está encendido y el juego no está en pausa, reanudar. Nunca crea el contexto.
+if (typeof document !== 'undefined') {
+  const kick = e => {
+    if (!e.isTrusted) return;
+    A.diag.gesture = e.type; A.diag.gestureAt = performance.now();
+    if (!A.ctx || !A.on || A.going || A.paused) return;
+    setSession();
+    if (A.ctx.state !== 'running') { resumeCtx(e.type); poke(); }
+    silentTag(true);
+  };
+  for (const t of ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'click', 'keydown']) document.addEventListener(t, kick, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) silentTag(false); });
 }
 export const onContext = f => A.listeners.push(f);
 // Usar un contexto ya creado (OfflineAudioContext para medir sin reproducir).
-export function useContext(ctx) { A.ctx = ctx; A.voices = []; A.beds = new Set(); build(); for (const f of A.listeners) f(); }
+export function useContext(ctx) { A.ctx = ctx; A.voices = []; A.beds = new Set(); A.lowQ = false; A.lowQDone = false; A.going = false; A.paused = false; build(); for (const f of A.listeners) f(); }
 
 function gain(v, to) { const g = A.ctx.createGain(); g.gain.value = v; if (to) g.connect(to); return g; }
 function curve(f) { const n = 1024, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = f(x); } return c; }
@@ -51,14 +143,22 @@ function build() {
   // hace trabajar al limitador (subgraves de K1, K9, ruptura y parada de cinta); quita también la continua.
   N.hp = c.createBiquadFilter(); N.hp.type = 'highpass'; N.hp.frequency.value = 30; N.hp.Q.value = qdb(0.7071); N.hp.connect(N.limiter);
   N.master = gain(MASTER, N.hp);
-  N.pre = gain(1, N.master);
+  // Congelación de la Hostia (4.13): todo lo que pasa por `pre` se hunde (paso bajo 20 kHz → 300 Hz) mientras el
+  // tiempo está parado; los sonidos de los ataques bestiales van por `bestia`, directos al maestro (con recorte suave
+  // para que el primer ciclo de Hostia/Bomba nunca rebase 0 dBFS antes del ataque de 3 ms del limitador).
+  A.curves.suave = curve(x => Math.tanh(1.5 * x) / Math.tanh(1.5));
+  A.curves.sucia = curve(x => Math.tanh(4 * x));
+  A.curves.rota = curve(x => Math.tanh(12 * x));
+  A.curves.rect = curve(x => Math.abs(x));     // rectificador de onda completa: octava arriba (drone de octava, 3.4)
+  N.frz = c.createBiquadFilter(); N.frz.type = 'lowpass'; N.frz.frequency.value = 20000; N.frz.Q.value = qdb(0.7071); N.frz.connect(N.master);
+  const bsh = c.createWaveShaper(); bsh.curve = A.curves.suave; bsh.connect(N.master);
+  N.bestia = gain(0.85, bsh);
+  N.pre = gain(1, N.frz);
   N.pump = gain(1, N.pre);        // bombeo de frenesí (separado para no pisar los agachados)
   N.musDuck = gain(1, N.pump);
   N.mus = gain(1, N.musDuck);
   N.sfx = gain(1, N.pre);
-  A.curves.suave = curve(x => Math.tanh(1.5 * x) / Math.tanh(1.5));
-  A.curves.sucia = curve(x => Math.tanh(4 * x));
-  A.curves.rota = curve(x => Math.tanh(12 * x));
+  if (DEBUG) { N.meter = c.createAnalyser(); N.meter.fftSize = 2048; N.limiter.connect(N.meter); }
   const sh = c.createWaveShaper(); sh.curve = A.curves.suave; sh.connect(N.sfx);
   N.gore = gain(1, sh);
   N.armas = gain(0.9, N.sfx);
@@ -102,16 +202,18 @@ export function suspendAfter(sec, done) {
 // Sonido · Sí / No (§2.4). Al apagar: `ui_no` ya ha sonado; 90 ms después maestro a 0 en 30 ms,
 // parar todo y suspender. `A.going` evita que la parada vuelva a subir el maestro.
 export function setOn(on) {
-  if (!A.ctx) { A.on = on; return; }
+  if (!A.ctx) { A.on = on; if (!on) { silentTag(false); resetSession(); } return; }
   const t = A.ctx.currentTime, g = A.nodes.master.gain;
   if (on) {
-    A.going = false; A.on = true; A.gen++;
-    try { A.ctx.resume(); } catch (e) { /* */ }
+    A.going = false; A.on = true; A.gen++; A.paused = false;
+    setSession(); resumeCtx('sonido-si'); poke(); silentTag(true);
     g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(MASTER, t + 0.03);
   } else if (!A.going) {
-    A.going = true;
+    A.going = true; silentTag(false);
     g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.setValueAtTime(g.value, t + 0.09); g.linearRampToValueAtTime(0, t + 0.12);
-    suspendAfter(0.13, () => { if (A.going) { killAll(0); if (A.hooks.stopAll) A.hooks.stopAll(); A.on = false; } });
+    suspendAfter(0.13, () => { if (A.going) { killAll(0); if (A.hooks.stopAll) A.hooks.stopAll(); A.on = false; resetSession(); } });
+  } else {
+    silentTag(false); resetSession();
   }
 }
 
@@ -239,11 +341,11 @@ export function voice(spec, o = {}) {
   if (A.lowQ && !A.lowQDone) { A.lowQDone = true; try { A.nodes.rev.disconnect(); } catch (e) { /* */ } }  // calidad baja: la convolución deja de procesar
   if (pooled && !join) {
     A.voices = A.voices.filter(x => x.end > tNow && !x.done);
-    const cap = A.lowQ ? { ...A.caps, gore: 7, armas: 4 }[cat] : A.caps[cat];
+    const cap = A.lowQ ? { ...A.caps, gore: 8, armas: 4 }[cat] : A.caps[cat];
     const victim = arr => arr.reduce((w, x) => (!w || x.prio > w.prio || (x.prio === w.prio && x.start < w.start) ? x : w), null);
     const same = A.voices.filter(x => x.cat === cat);
     if (cap != null && same.length >= cap) { const x = victim(same); if (x.prio < prio) { A.stats.dropped++; return null; } steal(x); }
-    if (A.voices.length >= (A.lowQ ? 14 : A.pool)) { const x = victim(A.voices); if (x) { if (x.prio < prio) { A.stats.dropped++; return null; } steal(x); } }
+    if (A.voices.length >= (A.lowQ ? 16 : A.pool)) { const x = victim(A.voices); if (x) { if (x.prio < prio) { A.stats.dropped++; return null; } steal(x); } }
   }
   const v = join || { cat, prio, start: t, end: t, outs: {}, sends: [], extra: [], live: 0, bus: spec.bus || CAT_BUS[cat] || 'cuerpo', bed: !!spec.bed };
   for (const L of spec.layers) { if (!L) continue; const e = layer(L, v, t, o); if (e > v.end) v.end = e; }
@@ -273,3 +375,6 @@ export const silenceVoices = (ms = 30, keep = null, cats = null) => killAll(ms, 
 export const pan = x => Math.max(-1, Math.min(1, (x - 195) / 195)) * 0.6;
 export const dist = d => Math.max(0.25, Math.min(1, 1 - (d - 80) / 290));
 export { gain };
+
+// La línea de diagnóstico en pantalla con ?debug vive en main/hud; aquí solo exponemos los datos en A.diag / A.diagExtra.
+export const setPaused = v => { A.paused = !!v; if (A.paused) silentTag(false); };

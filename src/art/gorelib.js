@@ -16,9 +16,10 @@ const partNames=['cabeza','visera','casco','moño','brazo','cartera','pierna','m
 const BL=1,RL=2,PART=.29;
 const tintOf=p=>p.hot?'#E9A39E':p.paper;
 // Pieza a tamaño de juego: trama GS y filete claro para separarla del charco.
-function partCel(p,name){
+// draw(g,p,name): piezas propias de una sala (rooms.js) se hornean igual que las de la calle.
+function partCel(p,name,draw=fragment){
  const side=66,z=Math.ceil(side*RL),f=z/225,a=sheet(z),g=a.getContext('2d');
- g.setTransform(f,0,0,f,z/2,z*.365);fragment(g,p,name);
+ g.setTransform(f,0,0,f,z/2,z*.365);draw(g,p,name);
  const art=printTone(a,p,GS,701),out=sheet(z),c=out.getContext('2d'),halo=silhouette(art,tintOf(p));
  if(!name.startsWith('carne'))for(let j=0;j<8;j++)c.drawImage(halo,1.2*Math.cos(j*pi/4),1.2*Math.sin(j*pi/4));
  c.drawImage(art,0,0);

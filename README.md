@@ -10,38 +10,40 @@ Diseño: [`docs/DESIGN.md`](docs/DESIGN.md) · Arte: [`docs/ART.md`](docs/ART.md
 
 - Toca la pantalla al terminar la carga: el logotipo cae como una prensa (con sonido si está activado).
 - Arrastra en cualquier parte de la pantalla para caminar: el pulgar fija un mando flotante donde se apoya. Un segundo dedo no mueve nada.
-- El ataque es automático.
+- En rojo, el personaje ataca solo. Las bajas desbloquean poderes. Recoge los objetos verde flúor pasando sobre ellos.
+- Al llenar la ira se dispara un ataque automático. Se alternan Juicio, Bomba y Matanza.
+- Al llenar el medidor superior se activa el Modo Demonio. La tinta se invierte durante cuatro segundos. Puedes moverte entre la multitud sin recibir daño. Al acabar vuelves al rojo.
+- Al cumplir la cuota, sigue una flecha y empuja hacia el borde. Desde la calle, arriba está el Congreso, a la derecha las Oficinas, abajo el Plató y a la izquierda el Banco.
+- Al terminar puedes consultar la clasificación mundial.
 - «Pausa» arriba a la derecha. Al cambiar de aplicación o de pestaña la partida se pausa sola.
 - Se juega en vertical; en horizontal todo se congela hasta que vuelvas a girar el móvil.
 - En escritorio el juego es una columna centrada y se juega con el ratón (arrastrar con el botón izquierdo). Intro o espacio también pasan la pantalla de carga.
 
 ## Ejecutarlo en local
 
-Es HTML, JavaScript con módulos ES y Canvas 2D, sin compilación ni dependencias. Sólo hace falta servir la carpeta con cualquier servidor estático (abrir `index.html` como archivo no funciona porque los módulos ES requieren HTTP):
+El juego usa módulos ES y Canvas 2D. Para probarlo con Node y una clasificación local en memoria, ejecuta desde la raíz del proyecto
 
 ```sh
-cd videojuego
-python3 -m http.server 8000
-# o bien: npx serve .
+node tools/ranking-dev-server.mjs --host 127.0.0.1 --port 8000
 ```
 
-y abrir <http://localhost:8000/>. La primera carga hornea las figuras y la sangre (medio segundo en un portátil, uno o dos en un móvil); la pantalla «IMPRIMIENDO» muestra el avance.
+Puedes abrir <http://localhost:8000/>. La primera carga hornea las figuras y la sangre (medio segundo en un portátil, uno o dos en un móvil); la pantalla «IMPRIMIENDO» muestra el avance.
 
 ## Probarlo en un móvil de la misma red wifi
 
 1. Arranca el servidor escuchando en todas las interfaces:
    ```sh
-   python3 -m http.server 8000 --bind 0.0.0.0
+   node tools/ranking-dev-server.mjs --host 0.0.0.0 --port 8000
    ```
 2. Averigua la IP local del ordenador:
    - macOS: `ipconfig getifaddr en0` (o `en1` si el ordenador usa otra interfaz wifi);
    - Linux: `hostname -I`;
    - Windows: `ipconfig` (línea «Dirección IPv4»).
 3. Con el móvil en la misma wifi, abre `http://<esa-IP>:8000/` (por ejemplo `http://192.168.1.34:8000/`).
-4. Pon el móvil en vertical y toca «Toca para entrar». En iPhone el interruptor de silencio apaga el sonido del juego; súbelo si no oyes nada. El volumen sale por el altavoz multimedia.
+4. Pon el móvil en vertical y toca «Toca para entrar». Si no oyes nada, comprueba «Sonido · Sí» y el volumen multimedia. Con `?debug` puedes consultar el estado del audio tras el primer toque.
 
 Si no carga:
-- el cortafuegos del ordenador debe permitir conexiones entrantes al puerto 8000 (macOS pregunta la primera vez que Python escucha; acepta);
+- el cortafuegos del ordenador debe permitir conexiones entrantes al puerto 8000 (macOS pregunta la primera vez que Node escucha; acepta);
 - algunas redes de invitados o de empresa aíslan los dispositivos entre sí: prueba con el punto de acceso del propio móvil;
 - tras cambiar código, recarga sin caché (en iPhone basta con cerrar la pestaña y abrirla de nuevo).
 
@@ -74,4 +76,4 @@ Con `?debug` en la URL se expone `window.insanity.debug` (nivel de busca, reloj,
 
 ## Créditos y licencias
 
-Código, gráficos y efectos de sonido generados por el propio juego. La música son tres grabaciones CC0 (Chopin por Musopen; dos bucles de MintoDog); procedencia y licencias en [`assets/audio/LICENSES.md`](assets/audio/LICENSES.md).
+Código, gráficos y efectos de sonido generados por el propio juego. Consulta la procedencia y las licencias de la música en [`assets/audio/LICENSES.md`](assets/audio/LICENSES.md).

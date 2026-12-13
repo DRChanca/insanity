@@ -17,7 +17,7 @@ export const world = {
   nextId: 1, order: 0,
   stress: 0, walkT: 0, flightT: 0,
   sniper: null,
-  strike: null,       // {dir, t}
+  strike: null,       // {dir, t, sector, range, side, …}
   heatAny: false,
 };
 
@@ -25,7 +25,7 @@ export function newPlayer(x, y) {
   return {
     id: 0, kind: 'player', k: 0, r: PLAYER.r, x, y, hx: 0, hy: -1, view: 1, flip: false, viewHold: 1,
     gait: 0, speed: 0, life: PLAYER.life, cd: 0, invuln: 0, bulletImm: 0, push: null, combo: 0, lastHit: -9,
-    strikeT: 9, hurtT: 9, charges: 0, soleAcc: 0, soleSide: 0, stepAcc: 0, lowLife: false, vx: 0, vy: 0,
+    strikeT: 9, hurtT: 9, charges: 0, soleAcc: 0, soleSide: 0, stepAcc: 0, lowLife: false, vx: 0, vy: 0, armSide: 1,
   };
 }
 

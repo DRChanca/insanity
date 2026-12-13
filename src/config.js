@@ -12,7 +12,7 @@ export const REST_DPR = 2;          // restos
 export const KEYS = { best: 'insanity.best.v1', intro: 'insanity.intro.v1', audio: 'insanity.audio.v1' };
 
 // Campo jugable: x entre L+8 y 382−R, y entre T+76 y H−B−12; centros a 24/27 de sus bordes.
-export const FIELD = { left: 8, right: 382, top: 76, bottom: 12, padX: 24, padY: 27 };
+export const FIELD = { left: 8, right: 382, top: 100, bottom: 12, padX: 24, padY: 27 };
 
 export const UI = {
   band: 68, bandAlpha: 0.96, rule: 63,
@@ -52,6 +52,8 @@ export const SPAWN = {
 };
 
 export const CHAIN = { time: 1.8, per: 4, maxMult: 5, frenzyFrom: 16 };
+
+export const ECSTASY = { time: 4, kills: 40, warnAt: 0.78, speed: 1.85, range: 82, scoreMul: 2, capBonus: 36, preRate: 0.16, activeRate: 0.09, rushMul: 1.35, exitGrace: 0.85, exitClear: 120, exitPush: 58, lod: [10, 26] };
 
 // Ciclo de locura (DESIGN «Ciclo de locura»). Desde la busca 1 la locura baja a drain × (1 + f/accel) por segundo.
 export const MADNESS = { drain: 1 / 12, accel: 20, civil: 0.05, agent: 0.10 };
@@ -120,3 +122,111 @@ export const LEVEL_UP_STAMP = 0.3; // parche nuevo con doble registro de 2 px du
 
 // Figuras y celdas (ART). GS = paso de trama en píxeles de pantalla.
 export const ART = { GS: 2.2, halo: 1.5, haloPlayer: 3, outline: 1.1, shadowAlpha: 0.22, shadowSkew: -0.74, shadowSquash: 0.35, partSide: 66, part: 0.29 };
+
+// ── Salas (DESIGN «Ampliación 2 · Salas»; motor en rooms.js, autoría en docs/ROOMS.md) ──
+// quota/quotaStep: bajas propias en la sala para abrir salidas (30 la primera vez, +15 por sala cruzada).
+// follow: s de partida hasta que la policía llega a la sala nueva; siren: la sirena suena esto antes.
+// push: s empujando el mando contra un borde abierto para cruzar; gate: media anchura de la puerta.
+// out/hold/in: barrido de página en tiempo visible (tapar, ficha mínima mientras se hornea, destapar).
+// bake: ms de horneado por cuadro durante la ficha. ink: tinta de botín, reservada (flechas y aviso).
+export const ROOMS = {
+  quota: 30, quotaStep: 15, follow: 4, siren: 0.9, push: 0.1, gate: 46, walkIn: 30,
+  out: 0.34, hold: 0.3, in: 0.34, fade: 0.15, bake: 24, figures: 5,
+  ink: '#19E68C', inkDark: '#0B9E5C',
+};
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// Combate · Ampliación 2 (DESIGN «Ampliación 2»: horda, poderes, botín, ataques bestiales).
+// Lógica en horde.js, combat.js, powers.js, loot.js y bestial.js; dibujo en art/fx.js.
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// Tinta de botín: tercera tinta, reservada (botín, enemigos que lo llevan, flechas de salida, ira y bestiales).
+export const LOOT_INK = { ink: '#19E68C', shade: '#0B9E5C' };
+
+// Horda. cap: civiles vivos máximos por nivel de busca 0–5 (la calle se vacía al subir la busca para que la
+// policía conserve su letalidad: los cuerpos vivos paran balas). ramp: el tope crece desde `from` a `per`
+// civiles por segundo de reloj rojo. trickle: goteo, una alta cada max(min, base − slope·t) s. group: un grupo
+// con forma cada max(min, base − slope·t) s desde `first`. size: miembros min(max, base + per·t), y lo que quepa.
+// forms: pesos de las formas por tramo del reloj rojo. cell: lado de la celda del índice espacial (≥ 2 radios).
+export const HORDE = {
+  cell: 40,
+  cap: [60, 56, 50, 44, 36, 28],
+  ramp: { from: 26, per: 1.3 },
+  trickle: { base: 0.55, slope: 0.003, min: 0.2 },
+  group: { first: 4, base: 8, slope: 0.025, min: 4 },
+  size: { base: 6, per: 0.05, max: 14 },
+  forms: [[0, { marcha: 1 }], [18, { marcha: 2, estampida: 1 }], [40, { marcha: 2, estampida: 2, corro: 1.4 }]],
+  // Manifestación: filas de `lanes` a `lane` px, filas a `gap` px; avanza a speed × el más lento, gira como
+  // mucho `turn` rad/s hacia el jugador y se disuelve a `breakAt` px de él o a los `maxT` s.
+  marcha: { lanes: 3, lane: 24, gap: 26, speed: 0.95, turn: 40 * Math.PI / 180, breakAt: 120, maxT: 7.5 },
+  // Estampida: entra por un costado a speed × su velocidad (tope vMax), recta hacia donde estaba el jugador;
+  // se dispersa `past` px después de cruzarle o a los `maxT` s. bias: peso extra de las corredoras.
+  estampida: { speed: 1.75, vMax: 205, spread: 64, past: 70, maxT: 3.2, bias: { B: 3 } },
+  // Corro: aparecen a la vez en un anillo de radio R alrededor del jugador, se cierran a `close` px/s
+  // agarrados de la mano y se sueltan a `breakAt` px. minN: menos de estos vivos y el corro se rompe.
+  corro: { R: 176, close: 40, breakAt: 66, minN: 4 },
+};
+
+// Poderes por matar (sólo en rojo). at: bajas de la partida (agentes incluidos). stamp: s del sello en el HUD.
+export const POWERS = {
+  stamp: 1,
+  tiers: [
+    { key: 'siega', at: 15, name: 'SIEGA', line: 'arco de 200°' },
+    { key: 'acometida', at: 40, name: 'ACOMETIDA', line: 'embiste al más cercano' },
+    { key: 'lanza', at: 75, name: 'LANZA', line: 'cada golpe atraviesa' },
+    { key: 'trueno', at: 120, name: 'TRUENO', line: 'onda al entrar en frenesí' },
+    { key: 'brazos', at: 175, name: 'CUATRO BRAZOS', line: 'doble cadencia' },
+    { key: 'espejo', at: 240, name: 'ESPEJO', line: 'las balas rebotan en frenesí' },
+    { key: 'aura', at: 320, name: 'AURA', line: 'despedaza al contacto' },
+  ],
+  siega: { sector: 200 * Math.PI / 180, range: 62 },
+  // Embestida: si nadie está a tiro, recarga lista y el más cercano a ≤ reach px (y el mando quieto o a menos de
+  // `aim` de su rumbo), el jugador se lanza a speed px/s y se detiene a `stop` px; recarga propia de `cd` s.
+  acometida: { reach: 150, speed: 600, stop: 42, cd: 0.85, aim: 75 * Math.PI / 180 },
+  // Lanza: más allá del arco, línea de `len` px y media anchura `width` + radio; mismo daño que el golpe.
+  lanza: { len: 160, width: 7, show: 0.12 },
+  // Trueno: anillo que crece a `speed` px/s hasta R; `dmg` de daño sin escudo y retroceso de `knock` px.
+  trueno: { R: 175, speed: 700, dmg: 70, knock: 38, hitstop: 0.06, shake: [7, 0.24] },
+  brazos: { cd: 0.55 },
+  // Espejo: en frenesí la bala que toca al jugador vuelve al tirador a speed × su velocidad y daño × dmg.
+  espejo: { speed: 1.2, dmg: 2.5, spread: 8 * Math.PI / 180 },
+  // Aura: a contacto + `reach` px, `dps` de daño por segundo sin escudo; las bajas usan gore de nivel `lod`.
+  aura: { reach: 9, dps: 120, lod: 0.6 },
+};
+
+// Botín. mark: probabilidad de que un alta llegue marcada (civil, agente) y tope de marcados vivos. max: objetos en
+// el suelo. radius/life/blink: recogida, caducidad y parpadeo final. weights: tipo al marcar (soborno exige busca ≥ 1).
+// flight: objetos que aparecen solos en la huida (segundos, distancia al jugador y pesos), el motivo para arriesgarse.
+export const LOOT = {
+  mark: { civil: 0.06, cop: 0.16, maxMarked: 6 },
+  max: 6, radius: 18, life: 9, blink: 2, blinkHz: 8, pop: 0.28,
+  weights: { vida: 24, locura: 14, ira: 10, x2: 16, furia: 18, soborno: 8 },
+  vida: 25,
+  x2: { mul: 2, time: 10 },
+  furia: { time: 8, speed: 1.28, cd: 0.6 },
+  locuraFlight: 0.5,   // s hasta la ruptura al recoger locura en la huida (la locura vuelve)
+  flight: { at: [1.4, 5.2], dist: [130, 215], weights: { vida: 28, locura: 22, ira: 14, soborno: 20, furia: 16 } },
+  // Objeto propio de cada sala para el mismo efecto (rooms.js llama a loot.setTheme(id)).
+  themes: {
+    calle: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'fajo' },
+    oficinas: { vida: 'cafe', locura: 'ojo', ira: 'grapadora', x2: 'dados', furia: 'lata', soborno: 'fajo' },
+    congreso: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'sobre' },
+    banco: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'lingote', furia: 'lata', soborno: 'fajo' },
+    plato: { vida: 'corazon', locura: 'ojo', ira: 'microfono', x2: 'dados', furia: 'lata', soborno: 'sobre' },
+  },
+};
+
+// Ataques bestiales. gain: ira por baja (civil, agente) y factor en frenesí; las bajas bestiales no dan ira.
+// auto: s con el sello visible en rojo hasta dispararse solo. grace: inmunidad al terminar. clear: radio de balas
+// borradas alrededor del jugador al terminar. tankOut: s de la tanqueta fuera de combate. lod: las primeras
+// lod[0] bajas de una tanda con gore completo, hasta lod[1] medio, el resto ligero.
+export const BESTIAL = {
+  gain: { civil: 1 / 55, agent: 1 / 16, frenzy: 1.25 },
+  auto: 0.35, order: ['hostia', 'bomba', 'matanza'], grace: 0.8, clear: 120, tankOut: 10, lod: [8, 22],
+  seal: { r: 50, y: 158, appear: 0.14 },
+  // Hostia: tiempo parado `stop` s en negativo; cono de medio ángulo `half` y largo `len`; frente a `front` px/s.
+  hostia: { stop: 0.6, half: 24 * Math.PI / 180, len: 370, front: 2300, recoil: 9, lunge: 28, zoom: 1.2, fling: 1.7, air: 1.6, end: 1.5 },
+  // Bomba: implosión de `implode` s a cámara lenta (`slow`), anillo a `ring` px/s hasta R, lluvia de restos (air).
+  bomba: { R: 225, implode: 0.5, slow: 0.12, pull: 30, ring: 1100, zoom: 1.15, fling: 1.45, air: 2.7, end: 1.75 },
+  // Matanza: hasta `max` objetivos, marcados cada `mark` s; saltos de hop[0] a hop[1] s, congelación `stop` por golpe.
+  matanza: { max: 12, mark: 0.035, lead: 0.36, hop: [0.13, 0.07], stop: 0.035, zoom: 1.1, fling: 1.3, end: 0.8 },
+};

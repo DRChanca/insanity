@@ -83,17 +83,19 @@ Recursos compartidos, creados una vez al crear el contexto:
 
 Una voz es una instancia de una receta (puede contener varios osciladores). Hay dos clases:
 
-- **Lechos persistentes**, fuera del reparto y nunca robados: nocturno, metal, latido, tráfico, lecho de sirena, ralentí de tanqueta, coro de la hueste, lecho de matanza, pitido de oído. Máximo uno de cada.
-- **Voces de un disparo**: reserva de **24** simultáneas, con tope por categoría:
+- **Lechos persistentes**, fuera del reparto y nunca robados: nocturno, metal, latido, tráfico, lecho de sirena, ralentí de tanqueta, coro de la hueste, lecho de matanza, pitido de oído, lecho de sala, éxtasis. Máximo uno de cada.
+- **Voces de un disparo**: reserva de **28** simultáneas (calidad baja: 16), con tope por categoría:
 
 | Categoría | Tope | Contenido |
 |---|---:|---|
-| gore | 12 | Componentes de baja K1–K8, pisadas en sangre |
-| armas | 6 | Disparos, avisos, porra, escudo, silbidos, impactos de bala |
+| gore | 14 | Componentes de baja K1–K8, pisadas en sangre, lluvia bestial, `extasis_golpe` |
+| armas | 6 | Disparos, avisos, porra, escudo, silbidos, impactos de bala, `tanqueta_fuera` |
 | golpe | 3 | Puñetazos del jugador, daño recibido |
-| presencia | 3 | Altas, voces y maniobras de civiles, puertas, radio |
+| presencia | 3 | Altas, voces y maniobras de civiles, puertas, radio, salas, horda |
 | pasos | 2 | Pisadas secas del jugador y de otros |
-| interfaz | 2 | Aparte: no cuenta en los 24 ni puede ser robada |
+| botin | 3 | Marca, suelta, aviso, caducidad y recogida de botín |
+| poder | 2 | Poderes de combate y ataques bestiales (los de tiempo parado van al bus `bestia`, sin filtro `frz`) |
+| interfaz | 2 | Aparte: no cuenta en los 28 ni puede ser robada |
 
 Prioridad de 1 (máxima) a 12 en la tabla 5.3. Al pedir una voz:
 
@@ -107,14 +109,18 @@ Cada componente de una baja (K1, K2, K3, cada chorro K4, cada K6, K5b, K7, K8, K
 
 **Calidad baja.** Si la media del tiempo de cuadro supera 20 ms durante 2 s, activar hasta el final de la partida: reserva 14, gore 7, armas 4, sin envíos a reverberación (y la entrada de la convolución se desconecta, para que deje de procesar) y sin componentes K6 y K7.
 
-### 2.3 Desbloqueo, pausa y visibilidad
+### 2.3 Desbloqueo, iOS en modo silencio, pausa y visibilidad
 
-- **Creación y desbloqueo.** El contexto se crea y se reanuda dentro del manejador del toque de «Empezar» (DESIGN: «Empezar desbloquea audio») o, si ocurre antes, del toque que pone «Sonido · Sí». En ese mismo manejador, de forma síncrona: `ctx.resume()` y reproducir un búfer silencioso de 1 muestra. Si existe `navigator.audioSession`, fijar `type = 'ambient'` para respetar el interruptor de silencio del iPhone. En la primera visita la portada es muda hasta ese toque; es inevitable. El toque «Toca para entrar» que precede a la prensa de portada (4.12) llama al mismo `unlock()` y vale igual.
-- **Pausa manual o pérdida de visibilidad** (DESIGN suspende audio, relojes y puntero): `maestro` a 0 con `setTargetAtTime(0, ahora, 0,008)`; 40 ms después `ctx.suspend()`. Si acaba de sonar `ui_pausa`, la rampa empieza 30 ms más tarde para que el clic se oiga. Los 40 ms se miden en el reloj de audio (el aviso es el `ended` de una fuente muda programada a ahora + 0,04), porque los temporizadores se frenan en segundo plano; un `setTimeout` es sólo respaldo, y una suspensión pendiente se anula si entretanto se reanudó (contador de generación). El reloj de audio se detiene, así que música, envolventes y sonidos programados quedan congelados y continúan en el punto exacto.
-- **Continuar**: `ctx.resume()` en el manejador del toque; `maestro` a 0,70 con rampa lineal de 60 ms. Al volver la visibilidad no se reanuda nada: se espera a «Continuar».
-- **Interrupción de iOS** (`ctx.state === 'interrupted'`, llamada entrante): tratarla como pérdida de visibilidad.
-- **Volver al inicio desde pausa**: parar todas las voces y lechos sin rampa (el contexto está suspendido), reanudar el contexto y arrancar el estado de portada (3.1).
-- Ningún sonido se programa con `setTimeout`. Los desfases de hasta 150 ms dentro de una receta se programan en el reloj de audio en el momento del disparo. Todo lo que esté más lejos lo dispara el evento de simulación correspondiente (rebote, aterrizaje, sellado de charco, bala que sale), porque la congelación de impacto retrasa la simulación.
+- **Creación y desbloqueo.** El contexto se crea y se reanuda de forma síncrona dentro del manejador del primer toque («Toca para entrar», «Empezar», «Sonido · Sí», «Continuar» o «Volver al inicio»), siempre respetando `insanity.audio.v1` (`A.on`). En ese mismo manejador: quitar la marca de pausa antes de reanudar (evita que `onstatechange` vuelva a suspender el contexto al salir de pausa), fijar la sesión de audio, crear `AudioContext({ sampleRate: 44100, latencyHint: 'interactive' })`, llamar a `ctx.resume()`, reproducir un búfer silencioso de 1 muestra y arrancar el `<audio>` mudo en iOS.
+- **Modo silencio en iOS.** Para que el juego suene aunque el iPhone tenga el interruptor físico en silencio (respetando siempre la opción «Sonido · Sí/No» del juego):
+  1. Si existe `navigator.audioSession`, fijar `type = 'playback'` antes de crear el contexto y en cada gesto confiable mientras `A.on` esté encendido; al pasar a «Sonido · No» devolverlo a `'ambient'`.
+  2. En iOS (Safari y PWA), mantener además un `<audio>` no silenciado (`muted = false`, `playsinline`, `loop`) con un WAV PCM de 16 bits / 8 kHz de 0,1 s de silencio digital exacto (todo ceros), porque en varias versiones de WebKit `audioSession.type = 'playback'` no basta por sí solo para despertar el canal de reproducción con Web Audio. Sólo se crea y reproduce cuando `A.on && !A.paused && !A.going`; se pausa inmediatamente en pausa, ocultación de pestaña (`visibilitychange`) o al apagar el sonido.
+- **Red de seguridad de gestos.** En `touchstart`, `touchend`, `pointerdown`, `pointerup`, `click` y `keydown` (fase de captura, sólo `e.isTrusted`): si ya existe contexto, `A.on` es verdadero y el juego no está en pausa ni apagándose, reforzar `audioSession`, reanudar si `ctx.state !== 'running'` y asegurar el `<audio>` mudo en iOS. Nunca crea el contexto si el sonido está apagado.
+- **Pausa manual o pérdida de visibilidad** (DESIGN suspende audio, relojes y puntero): marcar `A.paused = true`, pausar el `<audio>` mudo, bajar `maestro` a 0 con `setTargetAtTime(0, ahora, 0,008)` y 40 ms después `ctx.suspend()`. Si acaba de sonar `ui_pausa`, la rampa empieza 30 ms más tarde para que el clic se oiga. Los 40 ms se miden en el reloj de audio (`ended` de una fuente muda programada a ahora + 0,04), con `setTimeout` sólo de respaldo y contador de generación para anular suspensiones obsoletas.
+- **Continuar**: `unlock()` / `music.resume()` limpian `A.paused`, fijan `audioSession`, llaman a `ctx.resume()`, `poke()` y `silentTag(true)` dentro del toque; `maestro` sube a 0,70 con rampa lineal de 60 ms. Al volver la visibilidad no se reanuda nada: se espera a «Continuar».
+- **Interrupción de iOS** (`ctx.state === 'interrupted'`, llamada entrante): tratarla como pérdida de visibilidad. Si iOS devuelve el contexto a `'running'` al terminar la llamada mientras `A.paused` sigue activo (o `A.on` es falso), `onstatechange` pausa el `<audio>` mudo y vuelve a llamar a `ctx.suspend()`.
+- **Volver al inicio desde pausa**: parar todas las voces y lechos sin rampa, reanudar el contexto y el canal iOS (`resumeAudio`), y arrancar portada (3.1).
+- Ningún sonido se programa con `setTimeout`. Los desfases de hasta 150 ms dentro de una receta se programan en el reloj de audio en el momento del disparo. Todo lo que esté más lejos lo dispara el evento de simulación correspondiente.
 
 ### 2.4 Sonido apagado
 
@@ -214,34 +220,40 @@ Capturar `tR = ctx.currentTime` al empezar la ruptura y programar todo de una ve
 
 La ruptura que viene de «Reintentar» es idéntica: `ui_toque`, corte de 5 ms de nocturno y tráfico, `nocCorte = nocPos`, y la tabla anterior desde R+0.
 
-### 3.4 Rojo
+### 3.4 Rojo: escalera de metal cada vez más heavy (bucles CC0 + capas originales sintetizadas)
 
-Cadena del metal: `fuente → estanteBajo (lowshelf 90 Hz) → estanteAlto (highshelf 5000 Hz) → bolsillo (peaking 2400 Hz, Q 0,8, 0 dB en reposo) → pasoBajoEstado (lowpass, 20000 Hz Q 0,7 en reposo) → pasoAltoEstado (highpass, 20 Hz) → [seco × (1 − 0,5·envío) + (Gain 3 → WaveShaper sucia → Gain 0,12) × envío] → musGanancia`.
+Cadena del metal: `[bucle CC0 + capas originales a compás] → sum → estanteBajo (lowshelf 90 Hz) → estanteAlto (highshelf 5000 Hz) → bolsillo (peaking 2400 Hz, Q 0,8, 0 dB en reposo) → pasoBajoEstado (lowpass, 20000 Hz Q 0,7 en reposo) → pasoAltoEstado (highpass, 20 Hz) → [seco × (1 − 0,5·envío) + (Gain 3 → WaveShaper sucia → Gain 0,12) × envío] → musGanancia`.
 
-El envío de suciedad está compensado en sonoridad: el camino saturado sale a 0,12 (no 0,4) y el seco cede la mitad del envío. Medido con la versión anterior (aditiva, 0,4): el envío de 0,55 del nivel 5 en frenesí subía la música 9 dB por sí solo y el limitador recortaba más de 3 dB el 53 % del tiempo. Ahora la suciedad cambia el color, no el volumen.
+El envío de suciedad está compensado en sonoridad: el camino saturado sale a 0,12 y el seco cede la mitad del envío, de modo que la saturación endurece el timbre sin disparar la sonoridad ni aplastar el limitador.
 
-Los valores del nivel se fijan al crear la cadena (en la ruptura y en el cambio de pista), no con un temporizador después.
+**Afinación medida de los cinco bucles CC0.** `metal_160.m4a`, `metal_200.m4a`, `metal_206.m4a` y `metal_226.m4a` tienen centro tonal en **Mi menor / Mi frigio** (E2 = 82,41 Hz, quinta B2 = 123,47 Hz, segunda menor F2 = 87,31 Hz, tritono A♯2 = 116,54 Hz); `metal_190.m4a` está en **Do menor / Do frigio** (C2 = 65,41 Hz, quinta G2 = 98,00 Hz, C♯2 = 69,30 Hz). Cada escalón afina automáticamente su riff palm-mute y su realimentación a la pista activa.
 
-**Por nivel de busca.** Al subir de nivel, los valores cambian con rampa de 400 ms:
+**Puntos de escalada roja.** En cada partida en rojo se acumulan puntos:
 
-| Busca | Pista | `musGanancia` | Estante bajo | Estante alto | Envío de saturación | Latido |
-|---:|---|---:|---:|---:|---:|---|
-| 0 | `metal_160` | 1,20 | 0 dB | −3 dB | 0 | cada 2 pulsos (80/min) |
-| 1 | `metal_160` | 1,25 | 0 dB | −1,5 dB | 0 | 80/min |
-| 2 | `metal_160` | 1,30 | +1 dB | 0 dB | 0,10 | 80/min |
-| 3 | `metal_160` | 1,36 | +2 dB | +1,5 dB | 0,18 | 80/min |
-| 4 | `metal_200` | 1,40 | +2 dB | +2 dB | 0,22 | cada 2 pulsos (100/min) |
-| 5 | `metal_200` | 1,45 | +3 dB | +3 dB | 0,30 | 100/min |
+`pts = bajas × 1 + segundosEnRojo / 3 + salas (+12 nueva / +4 revisita) + poderes (+8) + ataquesBestiales (+15)`
 
-`musGanancia` es la de la versión anterior (1,40 → 1,85) bajada y aplanada tras medir: con la compensación automática del limitador la música salía 1,5–3 dB por encima de lo previsto y, en busca 3, tapaba las bajas en 1–5 kHz (−0,2 dB). Medido ahora: −18,8 / −16,9 / −15,6 LUFS de música sola en busca 0 / 3 / 5 + frenesí (con `maestro` 0,70).
+Los umbrales de los **5 escalones** son `[0, 25, 65, 120, 200]` (tope `u = 1` en 290). La busca fija además un suelo mínimo (`heatFloor = [0, 0, 1, 2, 3, 4]`), de forma que cada subida de busca empuja la escalera hacia arriba. Sólo se mantienen descodificados el nocturno, el escalón que suena y el siguiente (los anteriores se liberan de RAM al completar el cambio).
 
-El metal sale de la ruptura a plena banda: la escalada se hace con nivel, peso, filo y suciedad, y con el cambio de pista, no abriendo un filtro.
+**Escalones de metal:**
 
-**Cambio a `metal_200` al alcanzar el nivel 4.** Sea `tC` el siguiente límite de compás de `metal_160` (múltiplo de 1,5 s desde su inicio) que esté al menos 0,45 s en el futuro; si `metal_200` no estaba descodificada al alcanzar el nivel 4 y llega después, el siguiente compás múltiplo de 4 (cada 6 s) que esté al menos 0,45 s en el futuro (2.5).
+| Escalón | Nombre | Bucle CC0 | `musGanancia` (u=0) | Estante bajo / alto | Suciedad | Capas originales sintetizadas a compás |
+|---:|---|---|---:|---|---:|---|
+| 0 | Crudo | `metal_160` (160, Mi) | 1,20 | 0 / −3 dB | 0,00 | Desde `u ≥ 0,5`: subgrave en pulso 1. Desde `u ≥ 0,75`: doble bombo en pulso 4 cada 2 compases |
+| 1 | Pesado | `metal_190` (190, Do) | 1,25 | +1 / −1 dB | 0,08 | Subgrave pulso 1; doble bombo pulso 4 (`u ≥ 0,7` cada compás); **octava fuzz** (0,35→0,55); **riff palm-mute** C2+G2 en pulsos 1 y 3 |
+| 2 | Thrash | `metal_200` (200, Mi) | 1,32 | +2 / +0,5 dB | 0,16 | Subgrave pulsos 1 y 3; doble bombo 1–2 pulsos; octava fuzz (0,55→0,80); **palm-mute en galope** de corcheas con acento frigio; **plato china industrial** en pulsos 1 y 3 |
+| 3 | Brutal | `metal_206` (206, Mi) | 1,38 | +2,5 / +1,5 dB | 0,22 | Subgrave 1 y 3; doble bombo pulsos 3 y 4; octava fuzz (0,75→0,95); palm-mute en galope→corcheas continuas; **plato china** a cada pulso; **realimentación disonante** E4+A♯4 cada 2 compases |
+| 4 | Infierno | `metal_226` (226, Mi) | 1,44 | +3 / +3 dB | 0,30 | Subgrave 1 y 3; **doble bombo continuo en semicorcheas** (`u ≥ 0,35`); octava fuzz 1,0; palm-mute continuo con tritono E2+A♯2; plato china a cada pulso; realimentación disonante plena |
 
-- `tC − 0,375` → `tC`: `pasoAltoEstado` de `metal_160` sube 20→1200 Hz exponencial. Redoble sintético: seis golpes de `B` → paso banda 1800 Hz Q 1, 30 ms cada uno, cada 62,5 ms, picos 0,15 → 0,45 en progresión lineal. A `busCuerpo`.
-- `tC`: `metal_160` a 0 en 10 ms y `stop()`. `metal_200` con `start(tC, loopStart)` en una cadena igual con los valores del nivel actual ya puestos. Refuerzo de entrada como en R+480. El latido pasa a la rejilla de `metal_200` desde `tC`.
-- En la partida no se vuelve nunca a `metal_160` (la busca no baja). «Reintentar» empieza otra vez con `metal_160`.
+**Capas originales sintetizadas (osciladores permanentes por cadena, sin crear nodos por pulso):**
+
+1. **Octava fuzz (`fz`)**: graves de la propia pista (`PB 200 Hz`) → rectificador de onda completa (`|x|`, octava arriba) → `PA 110 Hz` → ganancia 6 → `WaveShaper rota` → `PB 2400 Hz` (pico `0,15`).
+2. **Golpe de subgrave (`sub`)**: seno `64→30 Hz` → `WaveShaper suave` (pico `0,34`).
+3. **Doble bombo en semicorcheas (`dk`)**: seno `160→46 Hz` (pico `0,19`) + chasquido `B` `PA 2500 Hz` (pico `0,055`).
+4. **Riff palm-mute (`chug`)**: dos sierras en quinta (82,41 + 123,47 Hz; acento frigio 87,31 + 130,81 Hz o tritono 116,54 Hz) → `rota` → `PB` resonante Q 1,8 barrido `1750→380 Hz` en cada púa (pico `0,14`).
+5. **Plato industrial china/trash (`cym`)**: `B` → `PBn 5400 Hz Q 1,6` + dos cuadradas inarmónicas (587 y 841 Hz) → `PA 2800 Hz` (pico `0,085`).
+6. **Realimentación armónica disonante (`shriek`)**: sierras E4 + A♯4 (`+7 cents`) → `sucia` → `PBn 1400 Hz Q 2,2` (pico `0,055`), respira en el pulso 1 cada dos compases.
+
+**Transición entre escalones en límite de compás.** Al subir de escalón se programa un relleno sobre el límite del siguiente compás `tC` (`pasoAltoEstado` sube a 1200/1500/2500 Hz + redoble sintético y toms + golpe de entrada `entryHit`). Cuando el escalón comparte bucle CC0 (0→1, 1→2, 3→4), el bucle sigue sin corte y las capas/mezcla nuevas entran justo en el pulso 1 de `tC`; cuando salta de `metal_160` a `metal_200` (escalón ≤ 2 → ≥ 3), `metal_200` arranca en `tC` desde `loopStart` y la rejilla pasa a 200 BPM. En la partida no se baja nunca de escalón; «Reintentar» reinicia al escalón 0.
 
 **Frenesí** (desde la baja 16 de la cadena hasta perderla):
 
@@ -312,6 +324,18 @@ Si `nocCorte` cae en los últimos 3 s del archivo (dentro del fundido grabado), 
 - En `h = 10 s`: ruptura de 3.3 completa. El metal entra en R+480 desde `loopStart` con la pista que corresponda a la busca actual (`metal_200` si es ≥ 4) y los valores de la tabla de 3.4 para ese nivel.
 
 **Muerte en la huida.** Caída de 3.5 aplicada al nocturno en lugar del metal (misma parada de cinta). Revelación de 3.6 tal cual; como `nocCorte` se actualiza en la caída, el nocturno vuelve limpio en V+2400 donde se cortó.
+
+### 3.9 Éxtasis · modo negro de 4 s (`music.ecstasy(true/false)`)
+
+Activado por `ecstasy.js` durante los 4 segundos del modo negro (alias `music.extasis(on)`):
+
+- **Entrada (`music.ecstasy(true)`, 0 → 120 ms)**: una copia del bucle de metal activo arranca en la posición exacta y se desploma a `playbackRate = 0,5` (una octava abajo, mitad de tempo), por `lowshelf 80 Hz (+8 dB)` → `PB 9000→1200 Hz` (300 ms, Q 1,3) → `WaveShaper sucia` → ganancia 0,44. Si aún sonaba el respaldo sintético, entra un drone oscuro E1/A♯1 en tritono. La cadena roja se silencia en 120 ms pero sigue corriendo muda debajo para conservar la rejilla. Golpe oscuro de entrada (subgrave `120→24 Hz`, barrido de ruido descendente y sierras de tritono cayendo).
+- **Meseta oscura (0,12 → 3,84 s)**:
+  - **Coro desafinado**: nueve sierras en racimo de segunda menor y tritono (Sol2, Sol♯2, Do♯3, ±9 cents, vibrato 4,6 Hz) filtradas por formantes «o» (420 y 780 Hz) con envío 0,5 a reverberación.
+  - **Rugido alimentado por bajas (`busGore`)**: `B` modulado + sierras 55/58,3 Hz saturadas + `M` subgrave; durante el modo negro `killStack` redirige las bajas a este rugido y dispara un golpe seco `extasis_golpe` (máximo cada 90 ms) para mantener las muertes legibles.
+  - **Latido y sub-pulso a mitad de tempo** (`2 × M.P`). El bus de ambiente (sirenas, salas, coro de la hueste) se hunde −8 dB.
+  - **Anticipo (3,64 → 3,96 s)**: subida breve de ruido filtrado anunciando el regreso al rojo.
+- **Salida (`music.ecstasy(false)` o seguro a 4,05 s)**: se ajusta al siguiente pulso en `[40, 220] ms` (en fase con el cierre visual de 160 ms), dispara golpe de retorno al rojo, apaga la copia oscura/coro/rugido, restaura `busAmbiente` y devuelve el metal rojo (o el nuevo escalón ganado durante los 4 s) en seco. En lucidez o caída durante el modo negro, la parada de cinta actúa directamente sobre la copia a media velocidad.
 
 ### 3.7 Resultado, reintento y vuelta
 
@@ -742,6 +766,40 @@ Línea de fonemas (ms desde `V`). Las transiciones de formantes usan constante 2
 **Música de la portada con la prensa.** Si el nocturno ya suena (vuelta desde «Volver al inicio»), `musAgacha` baja a −14 dB con constante 30 ms desde I−200 y vuelve con constante 600 ms desde I+3800. Si aún no suena (primera visita: el contexto se acaba de crear con el toque y el nocturno se está descodificando), no arranca hasta I+4400 y entra desde 0 con fundido de 2 s.
 
 Inteligibilidad: la palabra está construida para leerse como «insanity», pero sólo un oído humano puede juzgar si se entiende (ver 7). Si no se lee, la alternativa honesta es grabar la palabra cantada (el dueño o una voz con licencia), en un archivo corto (≈ 3 s, AAC, mono, ~40 kB) que se reproduce en I+60 por la misma catedral, conservando la prensa sintética.
+
+### 4.13 Poderes (Ampliación 2)
+
+Cadencia protegida en `src/sfxgate.js`. Todos los poderes nuevos tienen categoría `poder` (o `ui` en `poder_sello`):
+
+| Sonido | Cuándo | Receta resumida | Bus · prioridad |
+|---|---|---|---|
+| `poder_sello` | Desbloqueo I–VII (también llama `music.power(tier)`) | Estampa subgrave + acorde de quinta/octava creciente por escalón (`164,8 × 2^((tier−1)·2/12)` Hz) + brillo triangular | `busUI` / `busCuerpo` · 1 |
+| `poder_acometida` | II · Acometida (embestida) | Rasgón de aire `B` PBn `650→2900 Hz/95` + empuje seno `145→52 Hz` | `busCuerpo` · 6 |
+| `poder_lanza` | III · Lanza atraviesa enemigos | Corte metálico `B` PBn `3900→1100` + sierra `920→260` `sucia` + punción húmeda | `busArmas` / `busGore` · 6 |
+| `poder_trueno` | IV · Onda al entrar en frenesí | Chasquido `B` + caída subgrave `115→26 Hz/420` + trueno `M`/`R` con rev 0,45 | `busCuerpo` · 3 |
+| `poder_espejo` | VI · Rebote de bala (o tiro del Ojo) | Ping metálico/cristalino `2500→1550` y `4150→2850 Hz` + triángulo 3320 Hz (rev 0,35); más golpe grave si `sniper` | `busArmas` · 4 |
+| `poder_aura` | VII · Despedazado continuo al contacto | `R` PBn `900→1950 Hz` modulado por sierra 38 Hz + siseo `B` PA 3200 Hz | `busGore` · 8 |
+
+### 4.14 Botín (tinta verde)
+
+Categoría `botin` (tope 3, cadencia filtrada en `src/sfxgate.js`):
+
+- `botin_marca`: destello agudo breve (`1760 / 2637 Hz`, 0,055) al entrar un portador.
+- `botin_suelta`: rebote tonal ascendente (`tri` `940→1420 Hz`, más brillante en huida) + toque metálico.
+- `botin_aviso` / `botin_caduca`: doble pitido suave a 1318,5 Hz (2 s antes de caducar) y soplo descendente al desaparecer.
+- Recogidas: `botin_vida` (quinta/octava cálida 523→784→1047 Hz + latido suave), `botin_locura` (oleada oscura de sierras saturadas; riser extra en huida), `botin_ira` (golpe subgrave + quinta saturada), `botin_x2` (arpegio 880/1318/1760 Hz), `botin_furia` (aceleración de ruido + sierra `220→440 Hz`), `botin_soborno` (crujido de papel + sello + descenso de alivio 659→494 Hz).
+- Expiraciones: `botin_fin_x2` y `botin_fin_furia` (descensos cortos suaves).
+
+### 4.15 Salas (transiciones y ambiente por sala)
+
+- **Transiciones (`rooms.js`)**: `sala_abre` (cerrojo grave + doble campana 587/880 Hz), `sala_cruza` (paso de umbral), `sala_pagina` (barrido de papel panoramizado según `side` en `out`/`in`; `music.roomCard(true/false)` cierra el paso bajo del metal a 900 Hz mientras dura la ficha), `sala_entra` (asiento en sala nueva), `sala_sigue` (sirena policial acercándose).
+- **Lechos y sucesos de sala (`music.js` + `sfx.js`)**: `oficinas` (`sala_telefono`, `sala_teclado`, `sala_fotocopia`), `congreso` (`sala_campana`, `sala_rumor`), `banco` (`sala_turno`, `sala_monedas`), `plato` (`sala_aplausos`, `sala_cartel`). Cada uno tiene versión realista en azul y versión distorsionada/oscura en rojo.
+
+### 4.16 Ataques bestiales, tanqueta, horda y éxtasis
+
+- **Congelación de la música (`busBestia`)**: durante la carga de `hostia` y `bomba` (y la tensión de `matanza`), `frz` cierra el mundo a 300–1100 Hz; los sonidos bestiales salen por `busBestia` (directo a `maestro`, sin pasar por `frz`) y la suelta (`bestial_hostia`, `bestial_bomba`, `bestial_matanza_fin`) devuelve la música de golpe.
+- **Recetas**: `ira_llena` (aviso de sello lleno), `ira_aviso` (cuenta atrás 3-2-1 ascendente), `bestial_pulsa`, `bestial_hostia_carga` / `bestial_hostia` / `bestial_hostia_fin`, `bestial_bomba_carga` / `bestial_bomba` / `bestial_lluvia` / `bestial_bomba_fin`, `bestial_matanza_carga` / `bestial_matanza_salto` (tono creciente con `i/n`) / `bestial_matanza_golpe` / `bestial_matanza_fin`, `tanqueta_fuera` y `tanqueta_vuelve`.
+- **Horda y modo negro**: `horda_marcha`, `horda_estampida`, `horda_corro` y `extasis_golpe`.
 
 ## 5. Mezcla
 

@@ -54,7 +54,7 @@ function wipe({ a, c }) { c.save(); c.resetTransform(); c.clearRect(0, 0, a.widt
 export function clearAll() {
   for (const L of layers) for (const k of ['dry', 'fresh', 'rest']) wipe(L[k]);
   grid.fill(0); ops.length = flights.length = drops.length = pools.length = grows.length = bursts.length = lens.length = 0;
-  killsSinceDry = 0; now = 0; ver++;
+  killsSinceDry = 0; now = 0; ver++; dryHold = false;
 }
 
 // Cambio de tamaño: transformar capas por fracciones del rectángulo anterior.
@@ -161,13 +161,14 @@ function bounce(f, quiet) {
 const ease3 = u => u * u * (3 - 2 * u);
 function flightPose(f, t = f.t) {
   if (f.kind === 'hop') {
+    const T1 = f.T1 || P.flight1; // combate: T1 propio = vuelo largo de los ataques bestiales (lluvia de restos)
     let k, h;
-    if (t < P.flight1) {
-      const u = clamp(t / P.flight1, 0, 1); k = P.flight1Frac * u; h = f.hop1 * Math.sin(PI * u);
+    if (t < T1) {
+      const u = clamp(t / T1, 0, 1); k = P.flight1Frac * u; h = f.hop1 * Math.sin(PI * u);
     } else {
-      const u = clamp((t - P.flight1) / P.flight2, 0, 1); k = P.flight1Frac + (1 - P.flight1Frac) * u; h = f.hop2 * Math.sin(PI * u);
+      const u = clamp((t - T1) / P.flight2, 0, 1); k = P.flight1Frac + (1 - P.flight1Frac) * u; h = f.hop2 * Math.sin(PI * u);
     }
-    const e = clamp(t / (P.flight1 + P.flight2), 0, 1);
+    const e = clamp(t / (T1 + P.flight2), 0, 1);
     return { x: f.x0 + (f.x1 - f.x0) * k, y: f.y0 + (f.y1 - f.y0) * k, h, r: f.r0 + (f.r1 - f.r0) * e, s: f.s * (1 + h / P.hopScale) };
   }
   if (f.kind === 'slide') {
@@ -178,7 +179,7 @@ function flightPose(f, t = f.t) {
   const u = clamp(t / P.gutsTime, 0, 1); // despliegue
   return { x: f.x1, y: f.y1, h: 0, r: f.r1, s: f.s * (0.15 + 0.85 * (1 - (1 - u) ** 2)) };
 }
-function flightDone(f) { return f.t >= (f.kind === 'hop' ? P.flight1 + P.flight2 : f.kind === 'slide' ? (f.T || P.slideTime) : P.gutsTime); }
+function flightDone(f) { return f.t >= (f.kind === 'hop' ? (f.T1 || P.flight1) + P.flight2 : f.kind === 'slide' ? (f.T || P.slideTime) : P.gutsTime); }
 
 // ── Gotas: vuelo recto de 0,22 s con caída desde la altura de la herida ──
 function addDrop(d) {
@@ -187,8 +188,8 @@ function addDrop(d) {
 }
 // Chorro en tres latidos: 16 gotas r1–3 en 0,30 s, ±13°, 360 × (1−0,8u) px/s por la fuerza del latido.
 // El origen acompaña a la herida mientras el torso se arrastra (de x0,y0 a x1,y1).
-function jet(x0, y0, x1, y1, ang, seed, scale = 1, h0 = 12) {
-  const rnd = rng(seed), n = Q.jetDrops, np = Q.pulses.length;
+function jet(x0, y0, x1, y1, ang, seed, scale = 1, h0 = 12, lod = 1) {
+  const rnd = rng(seed), n = Math.max(4, Math.round(Q.jetDrops * lod)), np = Q.pulses.length; // lod: matanzas en masa (combate)
   for (let i = 0; i < n; i++) {
     const p = Math.floor(i * np / n), q = (i * np / n) - p, u = i / n;
     const te = p * Q.pulseGap + q * 0.05 * (0.6 + 0.8 * rnd()), str = Q.pulses[p];
@@ -245,13 +246,17 @@ const TRANSVERSAL = [2, 3];
 // Una baja. o = {x, y, dir, type (fila de butchery), variant, seed, side, frenzy, remate, bullet, over}
 // over = daño menos vida previa (exceso). Sin él se estima por la variante.
 export function kill(o) {
+  if (!butchery[o.type]) o = { ...o, type: 1 }; // fila de despiece desconocida: la del oficinista, nunca un error
   const rnd = rng(o.seed), pick = a => a[Math.floor(rnd() * a.length)], jit = (a, b) => a + (b - a) * rnd();
   const { x, y, dir, type, variant } = o, rip = variant === 'desgarro', side = o.side || 1;
+  // Combate (Ampliación 2): lod 0–1 aligera las bajas de una matanza en masa (menos gotas, trozos y piezas);
+  // fling alarga el recorrido de las piezas y air su vuelo (altura y tiempo): la lluvia de restos de la bomba.
+  const lod = o.lod ?? 1, fling = o.fling ?? 1, air = o.air ?? 1, T1 = air > 1 ? P.flight1 * (0.55 + 0.45 * air) : undefined;
   const dx = Math.cos(dir), dy = Math.sin(dir), nx = -dy, ny = dx;
   const over = o.over != null ? o.over : rip ? 14 : 4;
   const F = (1 + Math.min(Q.force.max, Math.max(0, over) / Q.force.per)) * (o.frenzy ? Q.force.frenzy : 1);
   const cx = x + P.slide * dx, cy = y + P.slide * dy;
-  const R = (type === 3 ? P.pool.rC : P.pool.r1) * (rip ? 1.12 : 1) * (o.remate ? P.pool.remate : 1) / 44 * jit(0.9, 1.08) * (1 + 0.2 * (F - 1));
+  const R = (type === 3 || butchery[type].pool === 'big' ? P.pool.rC : P.pool.r1) * (rip ? 1.12 : 1) * (o.remate ? P.pool.remate : 1) / 44 * jit(0.9, 1.08) * (1 + 0.2 * (F - 1));
   const kind = rip ? 3 : variant === 'frontal' ? 2 : 1, mir = () => (rnd() < 0.5 ? -1 : 1);
   const rLie = dir + PI / 2; // tumbado con la cabeza hacia d
 
@@ -270,11 +275,11 @@ export function kill(o) {
     grow('mist', Math.floor(rnd() * 3), cx, cy, dir + PI, 0.8, 0.8 * mir(), 0.2, 0.1);
   } else grow('mist', Math.floor(rnd() * 3), cx, cy, dir + (rnd() - 0.5), 0.7, 0.7 * mir(), 0.2, 0.1);
   // niebla en el aire durante la congelación
-  burst(x, y - 12, dir, (rip ? 0.95 : 0.6) * Math.sqrt(F), Math.floor(rnd() * 3));
+  if (lod >= 0.5) burst(x, y - 12, dir, (rip ? 0.95 : 0.6) * Math.sqrt(F), Math.floor(rnd() * 3));
   // chorros: principal en d, segundo en −n, extras en ±d girados 35° (frenesí)
-  jet(x, y - 4, cx, cy - 4, dir, o.seed + 1, Math.sqrt(F));
-  if (!o.bullet) jet(x, y - 4, cx, cy - 4, Math.atan2(-ny, -nx), o.seed + 2, 0.9);
-  if (o.frenzy) { jet(x, y - 4, cx, cy - 4, dir + P.jetExtra, o.seed + 3); jet(x, y - 4, cx, cy - 4, dir - P.jetExtra, o.seed + 4); }
+  jet(x, y - 4, cx, cy - 4, dir, o.seed + 1, Math.sqrt(F) * Math.sqrt(fling), 12, lod);
+  if (!o.bullet && lod >= 0.6) jet(x, y - 4, cx, cy - 4, Math.atan2(-ny, -nx), o.seed + 2, 0.9, 12, lod);
+  if (o.frenzy && lod >= 0.8) { jet(x, y - 4, cx, cy - 4, dir + P.jetExtra, o.seed + 3); jet(x, y - 4, cx, cy - 4, dir - P.jetExtra, o.seed + 4); }
 
   // ── piezas que salen despedidas (tabla de DESIGN; en frenesí toda extremidad que siguiera unida) ──
   const B = butchery[type];
@@ -287,23 +292,24 @@ export function kill(o) {
     const flying = list.filter(n => LEGS.includes(n)).length;
     for (let i = flying; i < Math.max(2, legsLeft); i++) list.push('pierna');
   }
+  if (lod < 0.5 && list.length > 2) list.length = 2;
   legsLeft = Math.max(0, legsLeft - list.filter(n => LEGS.includes(n)).length);
   list.forEach((n, i) => {
     const sg = (i % 2 ? -1 : 1) * side, f = F * jit(0.85, 1.2);
-    const along = (P.piecesBase + P.piecesStep * i) * f, across = (P.sideBase + P.sideStep * i) * f * jit(0.8, 1.2);
+    const along = (P.piecesBase + P.piecesStep * i) * f * fling, across = (P.sideBase + P.sideStep * i) * f * jit(0.8, 1.2) * Math.sqrt(fling);
     const px = clampX(x + dx * along + nx * sg * across), py = clampY(y + dy * along + ny * sg * across);
-    const sx = Math.sign(nx * sg) || sg, [ax, ay] = anat(n, sx);
+    const sx = Math.sign(nx * sg) || sg, [ax, ay] = B.at && B.at[n] ? [sx * B.at[n][0], B.at[n][1]] : anat(n, sx); // B.at: sitio de las piezas propias de una sala
     const flip = LIMBS.includes(n) && sx < 0 ? -1 : 1, spin = sg * (P.rotBase + P.rotStep * i) * PI / 180 * jit(0.85, 1.15);
     const fl = addFlight({ kind: 'hop', name: n, x0: x + ax + dx * 3, y0: y + ay + dy * 3, x1: px, y1: py, r0: 0, r1: spin, s: PART * 1.08 * jit(0.95, 1.05), flip,
-      hop1: P.hop1 * f * jit(0.85, 1.15), hop2: P.hop2 * jit(0.7, 1.3),
+      hop1: P.hop1 * f * jit(0.85, 1.15) * air, hop2: P.hop2 * jit(0.7, 1.3), T1,
       dropIdx: Math.floor(rnd() * 3), dropRot: rnd() * TAU, poolIdx: Math.floor(rnd() * 3), poolRot: rnd() * TAU, poolS: 0.2 + rnd() * 0.08,
       sound: i < 3 ? i : null, part: n });
-    trail(fl, rnd);
+    if (lod >= 0.75) trail(fl, rnd);
   });
 
   // ── torso residual: cae de pie a tumbado en d mientras se arrastra 18 px ──
   const slide = (name, ax, ay, x1, y1, r1, extra = {}) => addFlight({ kind: 'slide', name, x0: x + ax, y0: y + ay, x1, y1, r0: 0, r1, s: PART, h0: 0, ...extra });
-  const cut = rip ? (TRANSVERSAL.includes(type) ? 'trans' : 'long') : null;
+  const cut = rip ? ((B.cut ? B.cut === 'trans' : TRANSVERSAL.includes(type)) ? 'trans' : 'long') : null; // B.cut: fila de sala
   const open = cut === 'long' ? P.halves : 0, up = cut === 'trans' ? P.halves : 0, down = cut === 'trans' ? 6 : 0;
   const hipX = cx - 8 * dx - down * dx, hipY = cy - 8 * dy - down * dy;
   const legR = rLie + PI; // pierna: el eje local +y apunta a −d
@@ -332,7 +338,7 @@ export function kill(o) {
   if (rip) {
     const gx = cx + (up ? 4 * dx : 0), gy = cy + (up ? 4 * dy : 0);
     addFlight({ kind: 'unfold', name: cut === 'trans' ? 'tripa' : pick(['vísceras', 'lazo', 'tripa']), x1: gx, y1: gy, r1: cut === 'trans' ? dir + (rnd() - 0.5) * 0.4 : rLie + (rnd() - 0.5), s: 0.31, delay: 0.12 });
-    const organs = (rnd() < 0.6 ? 1 : 0) + (F > 1.3 ? 1 : 0);
+    const organs = lod < 0.5 ? 0 : (rnd() < 0.6 ? 1 : 0) + (F > 1.3 ? 1 : 0);
     for (let i = 0; i < organs; i++) {
       const a = dir + (rnd() - 0.5) * 2.4, l = 10 + rnd() * 18 * F;
       addFlight({ kind: 'unfold', name: pick(['corazón', 'hígado']), x1: cx + Math.cos(a) * l, y1: cy + Math.sin(a) * l, r1: rnd() * TAU, s: PART * jit(0.85, 1), delay: 0.16 + 0.05 * i });
@@ -340,18 +346,35 @@ export function kill(o) {
   }
 
   // ── fragmentos carnosos en abanico de 180° centrado en d ──
-  const nf = Math.round(((rip ? 9 : P.fragments) + (F - 1) * 4) * (o.frenzy ? 2 : 1));
+  const nf = Math.round(((rip ? 9 : P.fragments) + (F - 1) * 4) * (o.frenzy ? 2 : 1) * lod);
   for (let i = 0; i < nf; i++) {
-    const a = dir + (rnd() - 0.5) * PI, l = (P.fragMin + rnd() * (P.fragMax - P.fragMin)) * F;
+    const a = dir + (rnd() - 0.5) * PI, l = (P.fragMin + rnd() * (P.fragMax - P.fragMin)) * F * fling;
     const organ = rip && i % 4 === 3, n = organ ? pick(['mano', 'corazón', 'hígado', 'mano']) : pick(['carne0', 'carne1', 'carne2']);
     const s0 = PART * (organ ? 0.9 : jit(0.6, 0.95));
     const r0 = rnd() * TAU;
     addFlight({ kind: 'hop', frag: true, name: n, x0: x + (rnd() - 0.5) * 8, y0: y - 6 + (rnd() - 0.5) * 10, x1: clampX(cx + l * Math.cos(a)), y1: clampY(cy + l * Math.sin(a)),
-      r0, r1: r0 + (rnd() - 0.5) * 6 * F, s: s0, flip: mir(), hop1: P.hop1 * jit(0.6, 1.4), hop2: P.hop2 * jit(0.5, 1.2), dropIdx: Math.floor(rnd() * 3), dropRot: rnd() * TAU, sound: null });
+      r0, r1: r0 + (rnd() - 0.5) * 6 * F, s: s0, flip: mir(), hop1: P.hop1 * jit(0.6, 1.4) * air, hop2: P.hop2 * jit(0.5, 1.2), T1: T1 && T1 * jit(0.8, 1.25), dropIdx: Math.floor(rnd() * 3), dropRot: rnd() * TAU, sound: null });
   }
-  // Secado: cada 8 bajas la capa fresca y los restos se hunden en la seca, perforada.
-  if (++killsSinceDry >= P.dryEvery) { killsSinceDry = 0; dryNow(); }
+  // Secado: cada 8 bajas la capa fresca y los restos se hunden en la seca, perforada (no a mitad de una matanza).
+  if (++killsSinceDry >= P.dryEvery && !dryHold) { killsSinceDry = 0; dryNow(); }
   return [];
+}
+export function massLOD(i, [full, medium]) { return i < full ? 1 : i < medium ? 0.6 : 0.35; }
+
+// Combate (Ampliación 2): una matanza en masa (ataque bestial) no seca la sangre a mitad. Al empezar se hunde de
+// una vez lo anterior (la carnicería se lee entera encima) y al acabar la tanda cuenta como una sola baja.
+let dryHold = false;
+export function holdDry(on) {
+  if (!!on === dryHold) return;
+  dryHold = !!on;
+  if (dryHold) { if (killsSinceDry > 0) { killsSinceDry = 0; dryNow(); } } else killsSinceDry = 1;
+}
+// Cráter de la bomba: estallido grande y conos radiales, fijados al instante en la sangre fresca.
+export function crater(x, y, seed) {
+  const rnd = rng(seed);
+  stampBlood('pool', 9 + Math.floor(rnd() * 3), x, y, rnd() * TAU, 1.9, 0.9, 1.9);
+  for (let i = 0; i < 9; i++) { const a = i * TAU / 9 + rnd() * 0.4, s = 1.2 + rnd() * 0.6; stampBlood('cone', Math.floor(rnd() * 3), x + Math.cos(a) * 16, y + Math.sin(a) * 16, a, s, 1, s * (rnd() < 0.5 ? -1 : 1)); }
+  cover(x, y, 64, 0.9);
 }
 // Estela: gotas que salen de la herida a lo largo del primer vuelo de una pieza grande.
 function trail(f, rnd) {
@@ -422,7 +445,7 @@ export function update(dt) {
   for (let i = bursts.length - 1; i >= 0; i--) { const b = bursts[i]; b.t += dt; if (b.t >= Q.air) bursts.splice(i, 1); }
   for (let i = flights.length - 1; i >= 0; i--) {
     const f = flights[i]; f.t += dt;
-    if (f.kind === 'hop' && !f.bounced && f.t >= P.flight1) bounce(f);
+    if (f.kind === 'hop' && !f.bounced && f.t >= (f.T1 || P.flight1)) bounce(f);
     if (flightDone(f)) landFlight(f);
   }
   for (let i = drops.length - 1; i >= 0; i--) { const d = drops[i]; d.t += dt; if (d.t >= P.jetFlight) landDrop(d); }

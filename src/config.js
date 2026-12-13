@@ -9,7 +9,7 @@ export const DPR_MAX = 2;           // pantalla
 export const BLOOD_DPR = 1;         // sangre seca y fresca
 export const REST_DPR = 2;          // restos
 
-export const KEYS = { best: 'insanity.best.v1', intro: 'insanity.intro.v1', audio: 'insanity.audio.v1' };
+export const KEYS = { best: 'insanity.best.v1', name: 'insanity.name.v1', intro: 'insanity.intro.v1', audio: 'insanity.audio.v1' };
 
 // Campo jugable: x entre L+8 y 382−R, y entre T+76 y H−B−12; centros a 24/27 de sus bordes.
 export const FIELD = { left: 8, right: 382, top: 100, bottom: 12, padX: 24, padY: 27 };
@@ -55,8 +55,8 @@ export const CHAIN = { time: 1.8, per: 4, maxMult: 5, frenzyFrom: 16 };
 
 export const ECSTASY = { time: 4, kills: 40, warnAt: 0.78, speed: 1.85, range: 82, scoreMul: 2, capBonus: 36, preRate: 0.16, activeRate: 0.09, rushMul: 1.35, exitGrace: 0.85, exitClear: 120, exitPush: 58, lod: [10, 26] };
 
-// Ciclo de locura (DESIGN «Ciclo de locura»). Desde la busca 1 la locura baja a drain × (1 + f/accel) por segundo.
-export const MADNESS = { drain: 1 / 12, accel: 20, civil: 0.05, agent: 0.10 };
+// Ciclo de locura (DESIGN «Ciclo de locura»). Desde la busca 1 la locura baja tras una pausa por baja.
+export const MADNESS = { drain: 1 / 12, hold: 1.1, civil: 0.35, agent: 0.55 };
 export const FLIGHT = { time: 10, cut: 9.6, lucid: 0.6, fleeMul: 1.3, scare: 90, bonus: 500 };
 
 // Busca y captura.

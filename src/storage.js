@@ -27,3 +27,5 @@ export const markIntro = () => set(KEYS.intro, '1');
 // '1' encendido, '0' apagado; ausente o inválido equivale a encendido.
 export const loadAudioPref = () => get(KEYS.audio) !== '0';
 export const saveAudioPref = on => set(KEYS.audio, on ? '1' : '0');
+export const loadName = () => get(KEYS.name) || '';
+export const saveName = name => set(KEYS.name, name || '');

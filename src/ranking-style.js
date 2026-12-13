@@ -11,20 +11,53 @@ export const rankingStyle = `
     pointer-events: none;
   }
   #insanity-ranking [hidden] { display: none !important; }
-  #insanity-ranking .ranking-summary {
+  #insanity-ranking .ranking-inline {
     position: absolute;
     top: var(--ranking-summary-y);
     left: 50%;
     transform: translateX(-50%);
-    max-width: calc(100vw - 24px);
+    width: min(330px, var(--ranking-width));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    pointer-events: auto;
+  }
+  #insanity-ranking .ranking-summary {
+    max-width: 100%;
     margin: 0;
-    padding: 3px 8px;
+    padding: 2px 8px;
     border-block: 1px solid var(--ink);
     background: var(--paper);
     width: max-content;
     text-align: center;
-    font: bold 11px/1.3 Arial, sans-serif;
+    font: bold 11px/1.2 Arial, sans-serif;
   }
+  #insanity-ranking .ranking-summary:empty { display: none; }
+  #insanity-ranking .ranking-quick {
+    display: flex;
+    width: 100%;
+    gap: 6px;
+  }
+  #insanity-ranking .ranking-quick input, #insanity-ranking .ranking-quick button { min-height: 38px; }
+  #insanity-ranking .ranking-quick-save { color: var(--paper); background: var(--ink); padding: 0 12px; font-weight: bold; }
+  #insanity-ranking .ranking-quick-error {
+    margin: 0;
+    font: bold 11px/1.25 Arial, sans-serif;
+    color: #8c1812;
+    background: var(--paper);
+    padding: 2px 6px;
+  }
+  #insanity-ranking .ranking-who {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--paper);
+    padding: 2px 8px;
+    border: 1px solid var(--rule);
+    font: italic 14px/1.2 "Times New Roman", Times, Georgia, serif;
+  }
+  #insanity-ranking .ranking-who-edit { min-height: 30px; padding: 0 8px; font: bold 11px Arial, sans-serif; }
   #insanity-ranking .ranking-sheet {
     box-sizing: border-box;
     position: absolute;

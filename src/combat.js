@@ -128,7 +128,11 @@ export function kills(list, o = {}) {
     if (p.lowLife && p.life > 35) { p.lowLife = false; music.lowLife?.(p.life); }
     world.kills++; if (agent) world.agents++;
     X.onKill();
-    if (!instant) world.madness = Math.min(1, world.madness + (agent ? MADNESS.agent : MADNESS.civil));
+    if (world.phase === 'red') {
+      world.madness = instant ? 1 : Math.min(1, world.madness + (agent ? MADNESS.agent : MADNESS.civil));
+      world.madT = 0;
+      world.madHold = MADNESS.hold;
+    }
     if (!world.frenzy && world.chain >= CHAIN.frenzyFrom) { world.frenzy = true; sfx('frenesi_entra'); music.frenzy?.(true); Pw.onFrenzy(); }
     const dir = k.dir ?? Math.atan2(e.y - from.y, e.x - from.x);
     const v = k.variant ? { variant: k.variant, side: k.side || 1 } : variantOf(e, k.dmg ?? 0, k.prev ?? 0, from);

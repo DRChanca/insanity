@@ -12,7 +12,7 @@ export const world = {
   heatPts: 0, level: 0, levelStamp: 0,
   score: 0, chain: 0, chainT: 0, frenzy: false,
   kills: 0, agents: 0,
-  madness: 1, madT: 0, bonus: 0, bonusT: 0,
+  madness: 1, madT: 0, madHold: 0, bonus: 0, bonusT: 0,
   hitstop: 0, shake: { amp: 0, t: 0, dur: 0 }, doubleT: 0,
   nextId: 1, order: 0,
   stress: 0, walkT: 0, flightT: 0,
@@ -33,7 +33,7 @@ export function resetRun() {
   Object.assign(world, {
     t: 0, phaseT: 0, ents: [], bullets: [], flashes: [], vehicles: [], tape: false, tank: false,
     heatPts: 0, level: 0, levelStamp: 0, score: 0, chain: 0, chainT: 0, frenzy: false, kills: 0, agents: 0,
-    madness: 1, madT: 0, bonus: 0, bonusT: 0, hitstop: 0, doubleT: 0, nextId: 1, order: 0, flightT: 0,
+    madness: 1, madT: 0, madHold: 0, bonus: 0, bonusT: 0, hitstop: 0, doubleT: 0, nextId: 1, order: 0, flightT: 0,
     sniper: null, strike: null, heatAny: false,
   });
   world.shake = { amp: 0, t: 0, dur: 0 };

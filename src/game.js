@@ -22,7 +22,7 @@ import { snd } from './sfxgate.js';
 import { music } from './audio/music.js';
 import { clamp, interp, PI } from './util.js';
 
-export const app = { paused: false, soundOn: loadAudioPref(), best: loadBest(), seqT: 0, acc: 0, t: 0, result: null, deathInk: 1, skipped: false, debug: false, frameMs: [] };
+export const app = { paused: false, soundOn: loadAudioPref(), best: loadBest(), newBest: false, seqT: 0, acc: 0, t: 0, result: null, deathInk: 1, skipped: false, debug: false, frameMs: [] };
 let walkEvents = 0, cutDone = false, flightCut = false;
 let roomsLinked = false;
 function ensureRooms() {
@@ -79,7 +79,7 @@ function endSnap() {
   }
   for (const e of world.ents) E.clearAround(e, WALK.minSep);
   H.rebuild();
-  world.phase = 'red'; world.ink = 1; world.madness = 1; world.madT = 0; world.phaseT = 0; app.acc = 0;
+  world.phase = 'red'; world.ink = 1; world.madness = 1; world.madT = 0; world.madHold = 0; world.phaseT = 0; app.acc = 0;
   X.stop();
 }
 function startLucid() {
@@ -102,7 +102,9 @@ function die() {
   app.deathInk = world.ink;
   world.phase = 'fall'; app.seqT = 0; setEnabled(false); release();
   X.stop();
+  const prevBest = app.best;
   app.best = saveBest(world.score);
+  app.newBest = Math.floor(world.score) > prevBest && world.score > 0;
   world.bullets.length = 0; world.flashes.length = 0; if (world.sniper) world.sniper.phase = 'idle';
   const pl = world.player; fallen.view = pl.view; fallen.flip = pl.flip; fallen.rot = 0; fallen.sy = 1; fallen.on = false;
   music.fall(world.ink === 0);
@@ -116,7 +118,7 @@ function startReveal() {
 }
 function startResult() {
   world.phase = 'result'; clearPointers();
-  app.result = { score: world.score, best: app.best, kills: world.kills, agents: world.agents, time: world.t, rooms: Rooms.summary() }; // salas: bajas por sala
+  app.result = { score: world.score, best: app.best, newBest: !!app.newBest, kills: world.kills, agents: world.agents, time: world.t, rooms: Rooms.summary() }; // salas: bajas por sala
   music.result();
 }
 function retry() {
@@ -282,7 +284,13 @@ function runStep(dt, red) {
       world.chain = 0; world.chainT = 0;
     }
   }
-  if (red && !black && !bestial && world.level >= 1) { world.madT += dt; world.madness -= MADNESS.drain * (1 + world.madT / MADNESS.accel) * dt; }
+  if (red && !black && !bestial && world.level >= 1) {
+    if (world.madHold > 0) world.madHold = Math.max(0, world.madHold - dt);
+    else {
+      world.madT += dt;
+      world.madness -= MADNESS.drain * dt;
+    }
+  }
   H.directorStep(dt, !red);
   Pz.policeStep(dt);
   const shot = Pz.sniperStep(dt);

@@ -7,7 +7,7 @@
 //   furia     velocidad ×1,28 y recarga ×0,6 durante 8 s     soborno  baja un nivel de busca
 // API para salas: setTheme(id) elige el objeto propio de cada sala para el mismo efecto (LOOT.themes; en el
 // Congreso el soborno es un sobre). clear() retira lo que hay en el suelo al cambiar de sala.
-import { LOOT, PLAYER, FLIGHT } from './config.js';
+import { LOOT, PLAYER, FLIGHT, MADNESS } from './config.js';
 import { world } from './world.js';
 import { view } from './view.js';
 import * as E from './entities.js';
@@ -85,7 +85,7 @@ function apply(it) {
     if (p.lowLife && p.life > 35) { p.lowLife = false; music.lowLife?.(p.life); }
   } else if (type === 'locura') {
     if (world.phase === 'flight') world.flightT = Math.max(world.flightT, FLIGHT.time - LOOT.locuraFlight); // la locura vuelve
-    else world.madness = 1;
+    else { world.madness = 1; world.madT = 0; world.madHold = MADNESS.hold; }
   } else if (type === 'ira') B.fill();
   else if (type === 'x2') S.x2 = LOOT.x2.time;
   else if (type === 'furia') S.furia = LOOT.furia.time;

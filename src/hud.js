@@ -12,6 +12,7 @@ import { combatHUD } from './art/fx.js';
 import { S as ecstasy } from './ecstasy.js';
 import { drawHUD as roomHUD, transitioning } from './rooms.js'; // salas: cuota y salidas
 import { A } from './audio/engine.js';
+import { loadName } from './storage.js';
 
 const DBG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug');
 function debugAudio(c, pal, y) {
@@ -579,7 +580,8 @@ export function title(c, best, soundOn, t) {
   c.restore();
 
   // el resto de la página se estampa después, por orden
-  stampIn(c, q, SLAM.record, () => text(c, 'Récord · ' + fmt(best), W / 2, H * 0.34, 'italic 22px ' + SERIF, p.dark));
+  const who = loadName(), rec = who ? `Récord · ${fmt(best)} · ${who}` : 'Récord · ' + fmt(best);
+  stampIn(c, q, SLAM.record, () => text(c, rec, W / 2, H * 0.34, fit('italic', 22, rec, W - 40 - view.L - view.R).font, p.dark));
   stampIn(c, q, SLAM.warn, () => text(c, 'VIOLENCIA GRÁFICA EXTREMA', W / 2, H - view.B - 164, 'bold 10px ' + SANS, p.dark, 'center', 2.2));
   if (q >= SLAM.start) stampIn(c, q, SLAM.start, () => primary(c, p, 'start', 'Empezar'));
   if (q >= SLAM.sound) stampIn(c, q, SLAM.sound, () => secondary(c, p, 'sound', soundOn ? 'Sonido · Sí' : 'Sonido · No'));
@@ -613,7 +615,9 @@ export function result(c, r) {
   text(c, num, x, 0.35 * H + 4, nf.font, p.dark, 'left');
   text(c, ' puntos', x + wn, 0.35 * H + 4, wf, p.dark, 'left');
   box(c, W / 2 - 30, 0.385 * H, 60, 0.8, p.ink);
-  text(c, 'Récord · ' + fmt(r.best), W / 2, 0.42 * H + 4, 'italic 21px ' + SERIF, p.dark);
+  const who = loadName();
+  const rec = (r.newBest ? '¡Nuevo récord! · ' : 'Récord · ') + fmt(r.best) + (who ? ' · ' + who : '');
+  text(c, rec, W / 2, 0.42 * H + 4, fit('italic', 21, rec, 306).font, p.dark);
   const people = r.kills === 1 ? '1 persona' : fmt(r.kills) + ' personas';
   const line = r.agents ? people + ' · ' + fmt(r.agents) + ' de uniforme' : people;
   text(c, line, W / 2, 0.49 * H, fit('', 19, line, 300).font, p.dark);

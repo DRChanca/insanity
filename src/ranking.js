@@ -3,6 +3,7 @@ import { PROTOCOL, cleanName, nameProblem, runDigest } from './ranking-rules.js'
 import { rankingStyle } from './ranking-style.js';
 import { UI } from './config.js';
 import { view } from './view.js';
+import { loadName, saveName } from './storage.js';
 
 const periods = { day: 'Hoy', week: 'Semana', all: 'Siempre' };
 const fmt = new Intl.NumberFormat('es-ES');
@@ -39,6 +40,10 @@ function getProfile() {
     profile = uuidPattern.test(saved?.device) && typeof saved.name === 'string'
       ? saved
       : { device: uuid(), name: '' };
+    if (!profile.name) {
+      const localName = loadName();
+      if (localName) profile.name = localName;
+    }
     saveProfile();
   }
   return profile;
@@ -46,6 +51,7 @@ function getProfile() {
 
 function saveProfile() {
   try { localStorage.setItem(storageKey, JSON.stringify(profile)); } catch {}
+  saveName(profile?.name || '');
 }
 
 async function rpc(method, args, write = false) {
@@ -108,6 +114,11 @@ async function publish(run, name) {
       profile.name = answer.name || name;
       saveProfile();
       run.editing = false;
+      run.quickEditing = false;
+      if (ui) {
+        ui.input.value = profile.name;
+        ui.quickInput.value = profile.name;
+      }
       if (submit) {
         run.saved = answer;
         if (answer.ranks?.day) run.today = answer.ranks.day;
@@ -118,7 +129,8 @@ async function publish(run, name) {
       }
     } else if (answer.reason === 'name') {
       run.error = nameErrors[answer.detail] || 'Elige otro alias.';
-      run.editing = true;
+      if (ui?.sheet.hidden) run.quickEditing = true;
+      else run.editing = true;
     } else if (answer.reason === 'rate' || answer.reason === 'closed') {
       run.error = answer.reason === 'rate' ? 'Demasiados envíos. Inténtalo más tarde.' : 'Los envíos están en pausa.';
       run.retry = true;
@@ -142,7 +154,20 @@ function buildUI() {
   const root = document.createElement('div');
   root.id = 'insanity-ranking';
   root.innerHTML = `
-    <p class="ranking-summary" role="status"></p>
+    <div class="ranking-inline">
+      <p class="ranking-summary" role="status"></p>
+      <form class="ranking-quick" hidden>
+        <input type="text" class="ranking-quick-input" placeholder="Pon tu nombre para el récord"
+          autocomplete="nickname" autocapitalize="words" spellcheck="false" maxlength="24"
+          aria-label="Nombre para el récord">
+        <button type="submit" class="ranking-quick-save">Guardar</button>
+      </form>
+      <p class="ranking-quick-error" role="alert" hidden></p>
+      <div class="ranking-who" hidden>
+        <span class="ranking-who-label"></span>
+        <button type="button" class="ranking-who-edit">Cambiar nombre</button>
+      </div>
+    </div>
     <section class="ranking-sheet" aria-labelledby="insanity-ranking-title" hidden>
       <header>
         <h2 id="insanity-ranking-title">Ranking global</h2>
@@ -179,17 +204,53 @@ function buildUI() {
   document.body.append(root);
   const find = name => root.querySelector('.ranking-' + name);
   const elements = {
-    root, summary: find('summary'), sheet: find('sheet'), close: find('close'),
+    root, inline: find('inline'), summary: find('summary'),
+    quickForm: find('quick'), quickInput: find('quick-input'), quickSave: find('quick-save'), quickError: find('quick-error'),
+    who: find('who'), whoLabel: find('who-label'), quickEdit: find('who-edit'),
+    sheet: find('sheet'), close: find('close'),
     sendStatus: find('send-status'), edit: find('edit'), resend: find('resend'), form: find('form'),
-    input: root.querySelector('input'), save: find('save'),
+    input: root.querySelector('.ranking-form input'), save: find('save'),
     periods: [...root.querySelectorAll('[data-period]')], boardStatus: find('board-status'),
     reload: find('reload'), table: root.querySelector('table'), rows: root.querySelector('tbody'), me: find('me'),
   };
   // Los controles HTML necesitan sus gestos nativos antes de que los cancele el mando del lienzo.
-  for (const event of ['pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'touchstart', 'touchmove',
-    'contextmenu', 'selectstart', 'dragstart', 'gesturestart', 'gesturechange', 'dblclick']) {
-    elements.sheet.addEventListener(event, e => e.stopPropagation());
+  for (const target of [elements.sheet, elements.inline]) {
+    for (const event of ['pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'touchstart', 'touchmove',
+      'contextmenu', 'selectstart', 'dragstart', 'gesturestart', 'gesturechange', 'dblclick']) {
+      target.addEventListener(event, e => e.stopPropagation());
+    }
   }
+  elements.quickEdit.addEventListener('click', () => {
+    active.quickEditing = true;
+    active.error = '';
+    elements.quickInput.value = profile.name;
+    render(active);
+    elements.quickInput.focus();
+  });
+  elements.quickForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const name = cleanName(elements.quickInput.value);
+    const problem = nameProblem(name);
+    if (problem) {
+      active.error = nameErrors[problem];
+      active.quickEditing = true;
+      render(active);
+      elements.quickInput.focus();
+      return;
+    }
+    elements.quickInput.value = name;
+    elements.input.value = name;
+    if (configured && !debug) {
+      publish(active, name);
+    } else {
+      getProfile().name = name;
+      saveProfile();
+      active.quickEditing = false;
+      active.editing = false;
+      active.error = '';
+      render(active);
+    }
+  });
   elements.close.addEventListener('click', closeRanking);
   elements.sheet.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.stopPropagation(); closeRanking(); }
@@ -241,6 +302,19 @@ function render(run) {
     : run.saved ? 'Partida registrada.'
     : 'Firma tu partida para clasificarte.';
   ui.summary.textContent = run.error || run.sending ? status : summary || status;
+  ui.inline.hidden = !ui.sheet.hidden;
+  if (!ui.inline.hidden) {
+    const hasName = Boolean(profile?.name);
+    const showQuick = !hasName || Boolean(run.quickEditing);
+    ui.quickForm.hidden = !showQuick;
+    ui.quickInput.disabled = ui.quickSave.disabled = Boolean(run.sending);
+    ui.quickInput.placeholder = run.result?.newBest ? '¡Nuevo récord! Pon tu nombre' : 'Pon tu nombre para el récord';
+    ui.quickSave.textContent = canSubmit(run) && !run.saved ? 'Publicar' : 'Guardar';
+    ui.quickError.hidden = !showQuick || !run.error;
+    ui.quickError.textContent = showQuick && run.error ? run.error : '';
+    ui.who.hidden = showQuick;
+    if (!showQuick) ui.whoLabel.textContent = 'Récord a nombre de ' + profile.name;
+  }
   if (ui.sheet.hidden) return;
   ui.sendStatus.textContent = status;
   ui.form.hidden = !run.editing;
@@ -278,6 +352,7 @@ function render(run) {
 function closeRanking() {
   if (!ui || ui.sheet.hidden) return;
   ui.sheet.hidden = true;
+  if (active) render(active);
   if (ui.returnFocus?.isConnected) ui.returnFocus.focus({ preventScroll: true });
   ui.returnFocus = null;
 }
@@ -310,8 +385,8 @@ export function updateRanking(app, world) {
     const result = app.result;
     const score = Math.floor(result.score);
     const run = { app, result, score, boards: {}, period: 'day' };
+    const { device, name } = getProfile();
     if (configured) {
-      const { device, name } = getProfile();
       run.editing = canSubmit(run) && !name;
       run.payload = {
         v: PROTOCOL, rid: uuid(), device, score, kills: result.kills, agents: result.agents,
@@ -321,7 +396,8 @@ export function updateRanking(app, world) {
     }
     ui ??= buildUI();
     closeRanking();
-    ui.input.value = profile?.name || '';
+    ui.input.value = name || '';
+    ui.quickInput.value = name || '';
     active = run;
     render(run);
     if (canSubmit(run) && profile.name) publish(run, profile.name);

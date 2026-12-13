@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
+<title>Insanity</title>
+<meta name="description" content="Arcade vertical de un pulgar impreso en una sola tinta. Contiene violencia gráfica extrema.">
+<meta name="color-scheme" content="only light">
+<meta name="theme-color" content="#F6F1E3">
+<meta name="format-detection" content="telephone=no, date=no, email=no, address=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Insanity">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="application-name" content="Insanity">
+<meta name="rating" content="adult">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<!-- Todos los módulos a la vez: sin cascada de peticiones en redes lentas. -->
+<link rel="modulepreload" href="src/main.js">
+<link rel="modulepreload" href="src/view.js">
+<link rel="modulepreload" href="src/input.js">
+<link rel="modulepreload" href="src/config.js">
+<link rel="modulepreload" href="src/util.js">
+<link rel="modulepreload" href="src/world.js">
+<link rel="modulepreload" href="src/game.js">
+<link rel="modulepreload" href="src/hud.js">
+<link rel="modulepreload" href="src/render.js">
+<link rel="modulepreload" href="src/storage.js">
+<link rel="modulepreload" href="src/gore.js">
+<link rel="modulepreload" href="src/entities.js">
+<link rel="modulepreload" href="src/police.js">
+<link rel="modulepreload" href="src/art/cels.js">
+<link rel="modulepreload" href="src/art/print.js">
+<link rel="modulepreload" href="src/art/figures.js">
+<link rel="modulepreload" href="src/art/blood.js">
+<link rel="modulepreload" href="src/art/street.js">
+<link rel="modulepreload" href="src/art/gorelib.js">
+<link rel="modulepreload" href="src/art/parts.js">
+<link rel="modulepreload" href="src/audio/engine.js">
+<link rel="modulepreload" href="src/audio/sfx.js">
+<link rel="modulepreload" href="src/audio/music.js">
+<style>
+  /* Papel desde el primer píxel: ni flash blanco ni fondo oscuro mientras cargan los módulos. */
+  html { background: #F6F1E3; color-scheme: only light; }
+  html, body { margin: 0; width: 100%; height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; }
+  body {
+    position: fixed; inset: 0; background: #F6F1E3;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
+  }
+  /* En escritorio y tableta el lienzo es una columna: marca de plancha en seco alrededor. */
+  #game { position: absolute; top: 0; left: 0; display: block; touch-action: none; outline: none; }
+  body.column #game { box-shadow: 0 0 0 1px rgba(40, 30, 10, .07), 0 0 0 9px #F6F1E3, 0 0 0 10px rgba(40, 30, 10, .05); }
+  /* Velo de grano de papel sobre toda la página, como en la lámina (.ink al 31 %). */
+  #ink { position: fixed; inset: 0; pointer-events: none; opacity: .31; will-change: transform; }
+  /* Antes de que el lienzo imprima su primera página (red lenta): rótulo de carga en HTML. */
+  #boot { position: fixed; left: 0; right: 0; top: 50%; margin: -22px 0 0; text-align: center; font: bold 12px Arial, Helvetica, Arimo, "Liberation Sans", Roboto, sans-serif; letter-spacing: .6px; color: #0A1D66; }
+  /* Sin JavaScript o sin módulos: aviso impreso. */
+  noscript { position: fixed; inset: 0; display: grid; place-items: center; font: italic 22px "Times New Roman", Times, serif; color: #0A1D66; }
+</style>
+</head>
+<body>
+<p id="boot" aria-hidden="true">IMPRIMIENDO</p>
+<canvas id="game" aria-label="Insanity: juego de acción en una sola tinta"></canvas>
+<div id="ink" aria-hidden="true"></div>
+<noscript>Hace falta JavaScript para imprimir esta página.</noscript>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

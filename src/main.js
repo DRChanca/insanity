@@ -150,7 +150,9 @@ window.addEventListener('blur', () => { if (ready) pauseGame(false); });
 // Medir enseguida (el lienzo nunca se ve estirado); rehornear calle y capas con un pequeño retraso.
 let resizeTimer = 0;
 function onResize() {
+  const horizontal = view.landscape;
   const r = measure();
+  if (horizontal !== view.landscape) clearPointers();
   if (!ready) { if (!gate) loadingFrame(done / total, false); return; }
   if (view.landscape) { pauseGame(false); return; } // en horizontal se congela todo, también el audio
   if (r.play || r.h) {
@@ -164,6 +166,8 @@ function onResize() {
     setFit(lastFit = nf);
     lastPlay = { ...view.play };
   }
+  // Al volver al modo vertical, los controles de pausa deben existir antes del siguiente gesto.
+  if (horizontal && app.paused) draw();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(rebake, 150);
 }

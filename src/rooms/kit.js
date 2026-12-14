@@ -148,6 +148,48 @@ export function effigy(kind) {
           P(`M${x - 3} 1l3 8 3 -8ZM${x - 3} 18l3 -7 3 7Z`, 251, 0.65);
         }
         return;
+      } else if (kind === 'skull') {
+        P('M-19 -6Q-20 -25 0 -26Q20 -25 19 -6L15 8L10 13L9 21H-9L-10 13L-15 8Z', grad(-18, 0, 18, 4, 252, 232, 138, 70), 1.8);
+        if (!back) {
+          E(side ? 3 : -7, -6, 6, 7, 10);
+          if (!side) E(7, -6, 6, 7, 10);
+          P(`M${side ? 9 : 0} 2l${side ? 4 : -3} 6h${side ? -6 : 6}Z`, 12, 0.8);
+          for (let i = -2; i <= 2; i++) L(`M${i * 3.5} 13v8`, 1.1, 14);
+        } else L('M-12 -8Q0 -14 12 -8M-10 2Q0 -2 10 2', 1.1, 35);
+        return;
+      } else if (kind === 'beak') {
+        P('M-18 -8Q-18 -26 0 -26Q18 -26 18 -8L15 10H-15Z', grad(-18, 0, 18, 0, 18, 92, 42, 14), 1.8);
+        P('M-16 -14Q-32 -20 -28 -36Q-20 -24 -12 -22ZM16 -14Q32 -20 28 -36Q20 -24 12 -22Z', 238, 1.4);
+        if (!back) {
+          P(side ? 'M10 -4Q28 -4 32 14Q18 11 8 10Z' : 'M-10 0L0 26L10 0Q0 -7 -10 0Z', 246, 1.6);
+          eyeAt(c, side ? 7 : 0, -9, 0.65);
+        } else L('M-12 -10q12 5 24 0M-10 0q10 5 20 0', 1.1, 220);
+        return;
+      } else if (kind === 'cerberus') {
+        for (const ox of [-14, 14]) {
+          P(`M${ox - 9} -2Q${ox} -16 ${ox + 9} -2L${ox + 7} 13H${ox - 7}Z`, 58, 1.3);
+          if (!back) P(`M${ox - 5} 4h10l-2 6h-6Z`, 248, 0.7);
+        }
+        P('M-14 -8Q-14 -24 0 -25Q14 -24 14 -8L12 14L0 22L-12 14Z', grad(-14, 0, 14, 0, 22, 108, 48, 18), 1.7);
+        if (!back) {
+          eyeAt(c, side ? 5 : 0, -9, 0.62);
+          for (let i = -2; i <= 2; i++) P(`M${i * 4.2 - 2} 9l2 7 2 -7Z`, 252, 0.6);
+        }
+        return;
+      } else if (kind === 'flamehead') {
+        flame(c, 0, -18, 1.35);
+        flame(c, -12, -12, 0.85, -0.3);
+        flame(c, 12, -12, 0.85, 0.3);
+        if (!back) {
+          eyeAt(c, side ? 7 : 0, -6, 0.68);
+          P('M-8 8Q0 16 8 8Q0 12 -8 8Z', 12, 1.1);
+        }
+        return;
+      } else if (kind === 'ice') {
+        P('M-18 -8L-24 -34L-9 -20L0 -40L9 -20L24 -34L18 -8L13 18L0 26L-13 18Z', grad(-20, -20, 20, 20, 252, 210, 118, 240), 1.65);
+        L('M0 -38V24M-15 -14L15 8M15 -14L-15 8', 1.05, 32);
+        if (!back) eyeAt(c, side ? 6 : 0, -5, 0.68);
+        return;
       }
       if (kind !== 'hood' && !back) {
         eyeAt(c, side ? 7 : 0, -6, 0.72);
@@ -390,6 +432,183 @@ export const pin = () => (c, p, A, pose) => {
   if (p.hot) { halo(c, x - 8, y - 14, 4, 8); return; }
   E(x - (v === 'side' ? -2 : 9), y - 14, 3.4, 3.4, 40); E(x - (v === 'side' ? -2 : 9), y - 14, 1.6, 1.6, 230);
 };
+// Corona de laurel clásica. Delirio: corona de espinas en llamas.
+export const laurel = () => (c, p, A, pose) => {
+  const { P, L } = burin(c), [x, y] = A.top;
+  if (p.hot) {
+    L(`M${x - 18} ${y + 6}Q${x} ${y - 6} ${x + 18} ${y + 6}`, 2, 16);
+    for (let i = -3; i <= 3; i++) L(`M${x + i * 5} ${y + 2}l${i * 1.8} -10`, 1.3, 12);
+    flame(c, x, y - 4, 0.65);
+    return;
+  }
+  L(`M${x - 17} ${y + 8}Q${x} ${y - 4} ${x + 17} ${y + 8}`, 1.6, 28);
+  for (let i = -3; i <= 3; i++) {
+    const lx = x + i * 5, ly = y + 3 + Math.abs(i) * 1.1;
+    P(`M${lx} ${ly}q-3 -6 0 -10q3 4 0 10Z`, 225, 0.9);
+  }
+};
+// Lira clásica en la mano. Delirio: costillar tensado como arpa.
+export const lyre = () => (c, p, A, pose) => {
+  const v = V(pose); if (v === 'back') return;
+  const { P, L } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 10, 1, v === 'side' ? -0.35 : 0.1, () => {
+    P('M-11 8Q-15 -8 -8 -16L-5 -14Q-10 -6 -7 6H7Q10 -6 5 -14L8 -16Q15 -8 11 8Z', p.hot ? 242 : 210, 1.3);
+    L('M-9 -14H9M-4 -14V6M0 -14V6M4 -14V6', 0.9, p.hot ? 12 : 40);
+    if (p.hot) eyeAt(c, 0, -4, 0.34);
+  });
+};
+// Abanico de plumas / velo de lujuria. Delirio: ala de arpía con ojo.
+export const featherFan = () => (c, p, A, pose) => {
+  const v = V(pose); if (v === 'back') return;
+  const { P, L } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 8, 1, v === 'side' ? -0.5 : 0.25, () => {
+    if (p.hot) {
+      P('M0 8L-20 -12L-11 -9L-10 -20L-2 -11L4 -22L10 -10L20 -14Z', 42, 1.4);
+      eyeAt(c, 0, -6, 0.42);
+      return;
+    }
+    P('M0 8L-19 -11Q0 -23 19 -11Z', 246, 1.3);
+    for (let i = -3; i <= 3; i++) L(`M0 8L${i * 5.2} ${-13 + Math.abs(i)}`, 0.9, 55);
+  });
+};
+// Espejo de mano. Delirio: espejo agrietado con ojo vigilante.
+export const mirror = () => (c, p, A, pose) => {
+  const v = V(pose); if (v === 'back') return;
+  const { P, L, E } = burin(c), [x, y] = v === 'side' ? [A.face[0] + 12, A.face[1] + 10] : [A.hand[0], A.hand[1] - 12];
+  at(c, x, y, 1, v === 'side' ? -0.25 : 0.15, () => {
+    L('M0 8V22', 3.4, 24);
+    E(0, -4, 11, 14, 48); E(0, -4, 8.5, 11.5, p.hot ? 220 : 250);
+    if (p.hot) { eyeAt(c, 0, -4, 0.42); L('M-6 -12L4 4M-7 2L7 -8', 0.9, 15); }
+    else L('M-4 -9L3 -2M-3 -3L4 4', 0.85, 145);
+  });
+};
+// Copa de banquete. Delirio: cáliz calavera humeante.
+export const goblet = () => (c, p, A, pose) => {
+  const v = V(pose); if (v === 'back') return;
+  const { P, L, E } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 8, 1, v === 'side' ? -0.2 : 0.1, () => {
+    P('M-10 -14H10L6 0H-6ZM-2 0H2V10H-2ZM-8 10H8V13H-8Z', p.hot ? 65 : 220, 1.3);
+    if (p.hot) { E(0, -16, 8, 3, 18); flame(c, 0, -18, 0.55); }
+    else E(0, -14, 10, 2.8, 110);
+  });
+};
+// Fuente de banquete. Delirio: fauces en bandeja.
+export const platter = () => (c, p, A, pose) => {
+  const v = V(pose); if (v === 'back') return;
+  const { P, E } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 4, 1, 0, () => {
+    E(0, 0, 19, 5, 45); E(0, -1, 15, 3, 244);
+    if (p.hot) {
+      P('M-13 -2Q0 -17 13 -2Z', 16, 1.3);
+      for (let i = -2; i <= 2; i++) P(`M${i * 4.5 - 2} -2l2 -5 2 5Z`, 250, 0.6);
+    } else {
+      P('M-12 -2Q-11 -13 0 -14Q11 -13 12 -2Z', 195, 1.2);
+      E(0, -15, 3, 2.2, 40);
+    }
+  });
+};
+// Saco de monedas / bloque de avaricia. Delirio: fardo encadenado con calavera.
+export const coinSack = () => (c, p, A, pose) => {
+  const { P, L, E } = burin(c), v = V(pose), [x, y] = v === 'side' ? [A.chest[0] + 6, A.chest[1] + 8] : [A.hand[0], A.hand[1] - 4];
+  at(c, x, y, 1, v === 'side' ? 0.18 : 0, () => {
+    P('M-8 -15L8 -15L5 -9Q16 -2 14 14Q0 21 -14 14Q-16 -2 -5 -9Z', p.hot ? 58 : 210, 1.5);
+    L('M-7 -9H7', 2, 16);
+    if (p.hot) { E(-4, 2, 2.8, 3.2, 245); E(4, 2, 2.8, 3.2, 245); L('M-5 10H5', 1.4, 245); }
+    else { E(0, 3, 6.5, 6.5, 248); L('M0 -2V8M-3 1H3M-3 5H3', 1.2, 24); }
+  });
+};
+// Balanza de usurero. Delirio: grilletes con garfios.
+export const scale = () => (c, p, A, pose) => {
+  const v = V(pose); if (v === 'back') return;
+  const { P, L } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 14, 1, 0, () => {
+    L('M0 -12V14M-15 -8H15', 2, 18);
+    for (const s of [-14, 14]) {
+      L(`M${s} -8L${s - 5} 4M${s} -8L${s + 5} 4`, 1, 30);
+      P(`M${s - 6} 4Q${s} 10 ${s + 6} 4Z`, p.hot ? 24 : 230, 1.1);
+    }
+    if (p.hot) eyeAt(c, 0, -14, 0.36);
+  });
+};
+// Remo / pértiga de la Estigia. Delirio: tridente / alabarda ósea.
+export const oar = () => (c, p, A, pose) => {
+  const { P, L } = burin(c), [x, y] = A.hand;
+  at(c, x, y, 1, V(pose) === 'side' ? -0.35 : -0.18, () => {
+    L('M0 44V-42', 3.4, 14); L('M0 44V-42', 1.2, 175);
+    if (p.hot) P('M-11 -30L-9 -48L-3 -38L0 -52L3 -38L9 -48L11 -30Z', 242, 1.4);
+    else P('M-6 -20L-8 -44H8L6 -20Z', 175, 1.3);
+  });
+};
+// Antorcha encendida. Delirio: tea infernal gigante.
+export const torch = () => (c, p, A, pose) => {
+  const v = V(pose); if (v === 'back') return;
+  const { P, L } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 6, 1, v === 'side' ? -0.45 : -0.15, () => {
+    L('M0 10V-14', 4.2, 20);
+    P('M-6 -14H6L4 -20H-4Z', 55, 1.2);
+    flame(c, 0, -20, p.hot ? 1.15 : 0.72);
+  });
+};
+// Grimorio herético. Delirio: libro ardiendo con sello.
+export const grimoire = () => (c, p, A, pose) => {
+  const v = V(pose); if (v === 'back') return;
+  const { P, L } = burin(c), [x, y] = v === 'side' ? [A.hand[0] - 4, A.hand[1] - 12] : [A.chest[0] + 8, A.chest[1] + 6];
+  at(c, x, y, 1, v === 'side' ? -0.25 : 0.1, () => {
+    P('M-13 -14H13V14H-13Z', p.hot ? 35 : 85, 1.4);
+    P('M-10 -11H10V11H-10Z', p.hot ? 228 : 246, 0.8);
+    if (p.hot) { eyeAt(c, 0, 0, 0.36); flame(c, 0, -14, 0.65); }
+    else L('M-6 -5H6M0 -8V8M-6 5H6', 1.1, 25);
+  });
+};
+// Lanza de tirano / centauro. Delirio: pica dentada con llama.
+export const spear = () => (c, p, A, pose) => {
+  const { P, L } = burin(c), [x, y] = A.hand;
+  at(c, x, y, 1, V(pose) === 'side' ? -0.42 : -0.2, () => {
+    L('M0 42V-38', 3, 14);
+    if (p.hot) { P('M-8 -30L0 -56L8 -30L3 -34L0 -22L-3 -34Z', 244, 1.4); flame(c, 0, -52, 0.55); }
+    else P('M-6 -32L0 -52L6 -32Z', 225, 1.3);
+  });
+};
+// Rama retorcida de los suicidas. Delirio: zarza espinosa con ojo.
+export const branch = () => (c, p, A, pose) => {
+  const { L } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 6, 1, V(pose) === 'side' ? -0.4 : 0.15, () => {
+    L('M0 16Q-5 -2 2 -20Q8 -30 14 -38M-1 -6Q-11 -16 -14 -28M3 -18Q12 -22 18 -20', 3.2, 18);
+    if (p.hot) {
+      L('M-14 -28l-5 -6m5 6l2 -8M14 -38l6 -4m-6 4l-3 -7', 1.5, 12);
+      eyeAt(c, 1, -18, 0.35);
+    }
+  });
+};
+// Látigo de Malebolge. Delirio: azote de serpientes.
+export const whip = () => (c, p, A, pose) => {
+  const { L } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 4, 1, V(pose) === 'side' ? -0.2 : 0.1, () => {
+    L('M0 6V-10', 3.6, 16);
+    L('M0 -10Q18 -24 26 -6Q32 10 16 14Q4 16 12 2', p.hot ? 2.6 : 1.9, 14);
+    if (p.hot) L('M26 -6l8 -4M26 -6l6 5M16 14l4 7', 1.3, 12);
+  });
+};
+// Serpiente enroscada de la 7ª fosa. Delirio: víbora bicéfala.
+export const serpent = () => (c, p, A, pose) => {
+  const { P, L, E } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 6, 1, 0, () => {
+    L('M-10 18Q10 12 -6 2Q-16 -8 8 -18Q16 -22 10 -28', p.hot ? 4.2 : 3.2, 22);
+    L('M-10 18Q10 12 -6 2Q-16 -8 8 -18Q16 -22 10 -28', 1.2, 225);
+    P('M5 -28L14 -34L17 -26Z', 240, 1.1);
+    E(12, -29, 1.3, 1.3, 10);
+    if (p.hot) L('M16 -30l7 -4m-7 4l7 2', 1.2, 12);
+  });
+};
+// Esquirla de hielo de Cocito. Delirio: cristal de escarcha con ojo.
+export const iceShard = () => (c, p, A, pose) => {
+  const { P, L } = burin(c), [x, y] = A.hand;
+  at(c, x, y - 10, 1, V(pose) === 'side' ? -0.38 : 0.12, () => {
+    P('M-8 14L-11 -8L0 -32L11 -8L8 14L0 22Z', p.hot ? 248 : 234, 1.4);
+    L('M0 -30V20M-9 -6L9 6M9 -6L-9 6', 0.9, 36);
+    if (p.hot) eyeAt(c, 0, -4, 0.36);
+  });
+};
 
 // ════════════════════════════ Piezas propias (despiece) ════════════════════════════
 // Una pieza se dibuja en el espacio de las piezas (225 unidades de lado, eje proximal en (0,0)), en gris. Sus
@@ -477,4 +696,106 @@ export function door(c, p, x, y, w, side) {
   const horiz = side === 'N' || side === 'S';
   if (horiz) { box(c, x - w / 2, y - 3, w, 6, p.paper); stroke(c, `M${x - w / 2} ${y}a${w / 2} ${w / 2} 0 0 ${side === 'N' ? 1 : 0} ${w / 2} ${side === 'N' ? w / 2 : -w / 2}`, p.ink, 0.6); }
   else { box(c, x - 3, y - w / 2, 6, w, p.paper); stroke(c, `M${x} ${y - w / 2}a${w / 2} ${w / 2} 0 0 ${side === 'W' ? 1 : 0} ${side === 'W' ? w / 2 : -w / 2} ${w / 2}`, p.ink, 0.6); }
+}
+// ── Grabado Doré para los 9 Círculos: grietas, columnas, llamas, ondas y arcos ──
+export function cracks(c, color, lines, lw = 0.85, alpha = 0.72) {
+  c.save(); c.globalAlpha *= alpha;
+  for (const d of lines) stroke(c, d, color, lw);
+  c.restore();
+}
+export function pillar(c, p, x, y, r = 13, broken = false) {
+  oval(c, x + 3, y + 4, r + 1, r + 1, p.ink);
+  oval(c, x, y, r, r, p.paper);
+  c.beginPath(); c.arc(x, y, r, 0, tau); c.strokeStyle = p.dark; c.lineWidth = 1.25; c.stroke();
+  c.beginPath(); c.arc(x, y, r * 0.74, 0, tau); c.strokeStyle = p.ink; c.lineWidth = 0.7; c.stroke();
+  for (let i = 0; i < 12; i++) {
+    const a = i * tau / 12;
+    at(c, x, y, 1, a, () => stroke(c, `M${r * 0.76} 0H${r}`, p.ink, 0.65));
+  }
+  if (broken) {
+    stroke(c, `M${x - r * 0.55} ${y - r * 0.35}l${r * 0.5} ${r * 0.45}l${r * 0.48} ${-r * 0.25}M${x - 2} ${y + 1}l${-r * 0.25} ${r * 0.5}`, p.dark, 0.95);
+  }
+  if (p.hot) seal(c, p, x, y, r * 0.48, 8);
+}
+export function flameGlyph(c, p, x, y, s = 1, rot = 0) {
+  at(c, x, y, s, rot, () => {
+    shape(c, 'M-7 0Q-12 -10 -4 -18Q-5 -10 -1 -7Q-2 -18 4 -25Q5 -14 9 -9Q12 -3 7 0Z', p.paper, p.dark, 1.15);
+    shape(c, 'M-3 0Q-4 -7 0 -11Q2 -6 4 -3Q5 0 2 0Z', p.ink);
+  });
+}
+export function ripple(c, color, x, y, rx, ry, n = 3, lw = 0.65, alpha = 0.55) {
+  c.save(); c.globalAlpha *= alpha; c.strokeStyle = color; c.lineWidth = lw;
+  for (let i = 1; i <= n; i++) {
+    c.beginPath(); c.ellipse(x, y, rx * i / n, ry * i / n, 0, 0, tau); c.stroke();
+  }
+  c.restore();
+}
+export function radialCrack(c, color, cx, cy, r0, r1, rays = 12, seed = 13, lw = 0.85) {
+  const rnd = random(seed);
+  for (let i = 0; i < rays; i++) {
+    const a = (i + (rnd() - 0.5) * 0.35) * tau / rays;
+    const mid = (r0 + r1) * 0.5, j = (rnd() - 0.5) * 0.16;
+    const x0 = cx + Math.cos(a) * r0, y0 = cy + Math.sin(a) * r0;
+    const xm = cx + Math.cos(a + j) * mid, ym = cy + Math.sin(a + j) * mid;
+    const x1 = cx + Math.cos(a - j * 0.6) * r1, y1 = cy + Math.sin(a - j * 0.6) * r1;
+    stroke(c, `M${x0.toFixed(1)} ${y0.toFixed(1)}L${xm.toFixed(1)} ${ym.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}`, color, lw);
+  }
+}
+// ── Puertas del descenso ──
+// Todas las salas salen sólo por arriba ('N', x 195) o por la derecha ('E', y 420) y se entra por el borde
+// opuesto ('S' abajo o 'W' a la izquierda). El umbral de salida queda siempre libre de atrezo sólido
+// (rooms.js check: franja de 140 px desde el borde, ±70 px en el eje de la puerta).
+const GATE = { N: 195, S: 195, E: 420, W: 420 };
+// Puerta de salida en el mismo borde: dintel con letrero, vano abierto y gradas que suben hacia él.
+export function exitGate(c, p, side, text, hotText = text) {
+  const t = p.hot ? hotText : text;
+  if (side === 'E') {
+    const y = GATE.E;
+    box(c, 316, y - 76, 74, 152, p.paper); // umbral limpio: nada del suelo tapa la puerta
+    for (let i = 0; i < 4; i++) {
+      const h = 96 - i * 8, x = 322 + i * 9;
+      stroke(c, `M${x} ${y - h / 2}V${y + h / 2}`, p.dark, 0.85);
+    }
+    panel(c, p, 356, y - 74, 28, 148, 0.08);
+    door(c, p, 372, y, 96, 'E');
+    label(c, t, 366, y, { size: 8, color: p.dark, spacing: 1.3, rot: pi / 2, maxW: 140 });
+    return;
+  }
+  const x = GATE.N;
+  box(c, 104, 64, 182, 84, p.paper);
+  panel(c, p, 108, 70, 174, 30, 0.08);
+  label(c, t, x, 89, { size: 8.5, color: p.dark, spacing: 1.4, maxW: 166 });
+  door(c, p, x, 104, 96, 'N');
+  for (let i = 0; i < 4; i++) {
+    const w = 96 - i * 8, y = 140 - i * 9;
+    stroke(c, `M${x - w / 2} ${y}H${x + w / 2}`, p.dark, 0.85);
+  }
+}
+// Arco de llegada en el borde opuesto a la salida de la sala anterior.
+export function entryArch(c, p, side, text, hotText = text) {
+  const t = p.hot ? hotText : text;
+  if (side === 'W') {
+    const y = GATE.W;
+    box(c, 0, y - 76, 80, 152, p.paper);
+    for (let i = 0; i < 4; i++) {
+      const h = 96 - i * 8, x = 58 - i * 11;
+      stroke(c, `M${x} ${y - h / 2}V${y + h / 2}`, p.dark, 0.85);
+    }
+    door(c, p, 22, y, 92, 'W');
+    label(c, t, 68, y, { size: 8.5, color: p.dark, spacing: 1.5, rot: -pi / 2, maxW: 150 });
+    return;
+  }
+  const x = GATE.S, y = 788;
+  box(c, 140, 770, 110, 74, p.paper);
+  for (let i = 0; i < 4; i++) {
+    const w = 96 - i * 8, sy = y + i * 11;
+    stroke(c, `M${x - w / 2} ${sy}H${x + w / 2}`, p.dark, 0.85);
+  }
+  door(c, p, x, 818, 92, 'S');
+  label(c, t, x, 780, { size: 8.5, color: p.dark, spacing: 1.5, maxW: 220 });
+}
+// Cartela de título arriba, sin puerta (salas que salen por la derecha).
+export function titleBand(c, p, title, hotTitle = title) {
+  panel(c, p, 108, 86, 174, 30, 0.08);
+  label(c, p.hot ? hotTitle : title, 195, 105, { size: 8.5, color: p.dark, spacing: 1.4, maxW: 166 });
 }

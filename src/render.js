@@ -1,7 +1,7 @@
 // Dibujo del mundo en una tinta, con modo negro (Éxtasis · Reserva de hueso, docs/art/NEGRO.md IV),
 // efectos de poderes en tinta de fase, botín/portadores/ira/salidas en verde flúor (#19E68C / #0B9E5C)
 // y ataques bestiales en espacio de mundo. HUD y mando van en hud.js.
-import { W, ART, POLICE, PARCA, SNIPER, LIMITS, ECSTASY } from './config.js';
+import { W, UI, ART, POLICE, PARCA, SNIPER, LIMITS, ECSTASY } from './config.js';
 import { world } from './world.js';
 import { view } from './view.js';
 import { getCel, floors, props, PALS } from './art/cels.js';
@@ -11,7 +11,7 @@ import { poseOf, mapStreet } from './entities.js';
 import { TAPE } from './police.js';
 import { canvas, PI, clamp01 } from './util.js';
 import { app } from './game.js';
-import { drawExits } from './rooms.js'; // salas: flechas de salida
+import { drawExits, blueWave } from './rooms.js'; // salas: flechas de salida y marea azul
 import { S as ecstasy } from './ecstasy.js';
 import * as Bestial from './bestial.js';
 import { bestialScreen } from './art/fx.js';
@@ -24,6 +24,11 @@ import {
   drawStrikeArc, drawPhaseTop, applyRedNegative,
   drawGreenGround, drawGreenLiving, drawLootLabels, drawBestialWorld,
 } from './art/worldfx.js';
+import { S as juice } from './juice.js';
+import { drawBossShadow, drawBoss, drawBossOverlay } from './art/bossfx.js';
+import {
+  drawInfernoGround, drawInfernoAir, drawJuiceWorld, drawJuiceOverlay, drawVictoryStars,
+} from './art/infernofx.js';
 
 const living = [], warn = [];
 const DASH_LINE = [5, 5], DASH_ARC = [3, 3], NO_DASH = [];
@@ -177,14 +182,48 @@ export function drawWorld(ctx, pal, t, opts = {}) {
   // Nunca superponer el negativo de Hostia sobre Éxtasis (NEGRO.md «Prioridad propuesta»).
   const bestialNeg = live && !blackOn && pal === 1 && world.phase === 'red' && Bestial.S.seq && Bestial.S.neg > 0 ? Bestial.S.neg : 0;
   const inverted = blackOn || bestialNeg > 0;
-  const useCam = live && !blackOn && world.phase === 'red' && (Bestial.S.cam.z !== 1 || Bestial.S.cam.rot !== 0);
+  const useBestialCam = live && !blackOn && world.phase === 'red' && (Bestial.S.cam.z !== 1 || Bestial.S.cam.rot !== 0);
 
-  // Base opaca de papel (cubre sacudida y rotación/zum de cámara bestial).
+  // 1. Sacudida / golpe de cámara controlado por juice.camPunch (siempre cero en view.reduced).
+  let punchX = 0, punchY = 0, punchZ = 1;
+  if (live && !view.reduced && juice && juice.camPunch) {
+    const cp = juice.camPunch;
+    if (typeof cp === 'number') {
+      if (cp > 0.01) {
+        const amp = Math.min(18, cp);
+        punchX = Math.sin(t * 73.1) * amp;
+        punchY = Math.cos(t * 89.7) * amp * 0.85;
+      }
+    } else if (typeof cp === 'object') {
+      if (typeof cp.x === 'number' || typeof cp.y === 'number') {
+        punchX = cp.x || 0;
+        punchY = cp.y || 0;
+      } else if (typeof cp.amp === 'number' && cp.amp > 0.01) {
+        const k = cp.dur > 0 ? 1 - clamp01((cp.t || 0) / cp.dur) : 1;
+        const amp = Math.min(18, cp.amp * k);
+        punchX = Math.sin(t * 73.1) * amp;
+        punchY = Math.cos(t * 89.7) * amp * 0.85;
+      }
+      if (typeof cp.z === 'number' && cp.z > 0) punchZ = cp.z;
+    }
+  }
+  const usePunch = punchX !== 0 || punchY !== 0 || punchZ !== 1;
+  const useCam = useBestialCam || usePunch;
+
+  // Base opaca de papel (cubre sacudida, camPunch y rotación/zum de cámara bestial).
   ctx.fillStyle = p.paper;
   if (useCam) {
     ctx.fillRect(-96, -96, W + 192, H + 192);
     ctx.save();
-    Bestial.camera(ctx);
+    if (useBestialCam) Bestial.camera(ctx);
+    if (usePunch) {
+      if (punchZ !== 1) {
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(punchZ, punchZ);
+        ctx.translate(-W / 2, -H / 2);
+      }
+      ctx.translate(punchX, punchY);
+    }
   } else {
     ctx.fillRect(-24, -24, W + 48, 24); ctx.fillRect(-24, H, W + 48, 24);
     ctx.fillRect(-24, 0, 24, H); ctx.fillRect(W, 0, 24, H);
@@ -193,8 +232,9 @@ export function drawWorld(ctx, pal, t, opts = {}) {
   ctx.drawImage(floors[pal], 0, 0, W, H);
   if (opts.title) { if (useCam) ctx.restore(); return; }
 
-  // 1. Suelo: sangre seca, sangre fresca, charcos, sellos creciendo y restos.
+  // 2. Suelo: sangre/restos + fenómenos de suelo de los 9 Círculos + velo de Modo Demonio.
   drawGround(ctx, pal, veilK());
+  if (live) drawInfernoGround(ctx, p);
 
   // Modo negro IV paso 1: velo perforado sobre el suelo rojo antes de vehículos y vivos.
   const clip = blackOn && uBlack < 1 ? aperturePath(pl ? pl.x : W / 2, uBlack, view.T + BAND_TOP, H) : null;
@@ -206,7 +246,7 @@ export function drawWorld(ctx, pal, t, opts = {}) {
     if (!inverted) drawGreenGround(ctx, pal, t, false);
   }
 
-  // 2. Vehículos, cinta y humo de tanqueta averiada.
+  // Vehículos, cinta y humo de tanqueta averiada.
   const pr = props[pal];
   if (world.tape) {
     const a = mapStreet(TAPE.x, TAPE.y0), b = mapStreet(TAPE.x, TAPE.y1);
@@ -223,7 +263,8 @@ export function drawWorld(ctx, pal, t, opts = {}) {
   for (const e of world.ents) if (e.alive) living.push(e);
   const pAlive = pl && !fallen.on;
 
-  // Sombras
+  // 3. Sombras (fisura y sombra de Lucifer + vivos + jugador)
+  drawBossShadow(ctx, pal, t, blackOn);
   for (const e of living) if (!(e.entering > 0)) { const c = celFor(pal, e); drawShadow(ctx, c, e.x, e.y, e.flip); }
   if (pAlive) drawShadow(ctx, celFor(pal, pl), pl.x, pl.y, pl.flip);
 
@@ -234,9 +275,10 @@ export function drawWorld(ctx, pal, t, opts = {}) {
     ctx.drawImage(c.art, -h, -h, c.s, c.s); ctx.restore();
   }
 
-  // Vivos por orden de y
+  // Vivos por orden de y + Lucifer (Emperador del Hielo)
   living.sort(byY);
   for (const e of living) drawFigure(ctx, pal, e, t);
+  drawBoss(ctx, pal, t, blackOn);
   if (live) drawLungeFX(ctx, pal);
 
   // El protagonista se imprime el último de los vivos (en la meseta negra se omite aquí porque se repone en positivo).
@@ -249,16 +291,20 @@ export function drawWorld(ctx, pal, t, opts = {}) {
   if (opts.static) {
     drawLens(ctx, pal);
     if (useCam) ctx.restore();
+    if (!opts.double && (world.phase === 'victory' || (world.phase === 'result' && app.result?.victory))) {
+      drawVictoryStars(ctx, p, world.phase === 'victory' ? app.seqT : 3.4, W, H);
+    }
     return;
   }
 
-  // Arco de golpe normal, poderes en tinta de fase, chorros y piezas en vuelo (fuera del velo del suelo).
+  // Arco de golpe normal, poderes en tinta de fase, vuelos, fenómenos aéreos de los 9 Círculos y lente.
   if (!blackOn && pAlive) drawStrikeArc(ctx, pal, false);
   drawPhaseTop(ctx, pal);
   drawFlights(ctx, pal);
+  drawInfernoAir(ctx, p);
   drawLens(ctx, pal);
 
-  // 3. Conversión de plancha: modo negro IV (con recorte en entrada/salida) o negativo rojo bestial.
+  // 4. Conversión de plancha: modo negro IV (con recorte en entrada/salida) o negativo rojo bestial.
   if (blackOn) {
     ctx.save();
     if (clip) ctx.clip(clip);
@@ -268,7 +314,7 @@ export function drawWorld(ctx, pal, t, opts = {}) {
     applyRedNegative(ctx, pal, bestialNeg);
   }
 
-  // 4. Tras la inversión: aros verdes en suelo (bajo el protagonista positivo) y reposición del protagonista.
+  // Tras la inversión: aros verdes en suelo (bajo el protagonista positivo) y reposición del protagonista.
   if (inverted) {
     drawGreenGround(ctx, pal, t, blackOn);
     if (pAlive) {
@@ -290,8 +336,17 @@ export function drawWorld(ctx, pal, t, opts = {}) {
     }
   }
 
-  // 5. Marcas verdes (botín, portadores, chispas de tanqueta, salidas, ataques bestiales y etiquetas de recogida)
-  //    siempre fuera de la conversión para conservar #19E68C / #0B9E5C.
+  // Marea azul (rooms.blueWave): sobre el mundo, bajo marcas verdes, flechas de salida, amenazas y HUD.
+  const tide = blueWave();
+  drawBlueWave(ctx, t, tide);
+  // Mantener la silueta recortada al quedar detrás del frente, por debajo de las amenazas.
+  if (tide.inBlue && pAlive && (world.phase === 'red' || world.phase === 'flight')) {
+    if (blackOn) drawPositivePlayer(ctx, pal, pl, t);
+    else drawFigure(ctx, pal, pl, t);
+  }
+
+  // Marcas verdes (botín incluyendo 'iman'/'nova', portadores, tanqueta, salidas, bestiales y etiquetas)
+  // siempre fuera de la conversión para conservar #19E68C / #0B9E5C.
   drawGreenLiving(ctx, pal, t, blackOn);
   drawExits(ctx, pal, t);
   drawBestialWorld(ctx, pal, t);
@@ -300,10 +355,96 @@ export function drawWorld(ctx, pal, t, opts = {}) {
   // Avisos de amenaza, balas y fogonazos mandan sobre protagonista y marcas verdes.
   drawThreats(ctx, pal, p, pl, pAlive, blackOn);
 
+  // Telegrafos letales y hazards de Lucifer + capa Dopamina ×500 en mundo: siempre fuera de Modo Demonio.
+  drawBossOverlay(ctx, pal, t, blackOn);
+  drawJuiceWorld(ctx, p, blackOn);
+
   if (useCam) ctx.restore();
 
-  // Pantalla bestial sin cámara (destello y sello del nombre del ataque).
+  // Capas en espacio de pantalla (sin cámara): destello bestial, fiebre/cartelas y estrellas de victoria.
   if (!blackOn && pal === 1 && world.phase === 'red') bestialScreen(ctx, pal, t, Bestial.S);
+  drawJuiceOverlay(ctx, p, W, H, blackOn, tide.active && tide.side === 'N');
+  if (tide.inBlue && !opts.double && (world.phase === 'red' || world.phase === 'flight')) {
+    // Filetes fríos fijos a pantalla, incluso con sacudida. Sin parpadeo con movimiento reducido.
+    const top = view.T + UI.band;
+    ctx.save(); ctx.setTransform(view.s, 0, 0, view.s, 0, 0);
+    ctx.globalAlpha = view.reduced ? 0.46 : 0.46 + 0.19 * Math.sin(t * PI * 3);
+    ctx.strokeStyle = '#96E4FF'; ctx.lineWidth = 5;
+    ctx.strokeRect(2.5, top + 2.5, W - 5, H - top - 5);
+    ctx.globalAlpha *= 0.38; ctx.lineWidth = 8;
+    ctx.strokeRect(9, top + 9, W - 18, H - top - 18);
+    ctx.restore();
+  }
+  if (world.phase === 'victory') drawVictoryStars(ctx, p, app.seqT, W, H);
+}
+
+// ── Marea azul ──
+// Plancha grabada de azul cobalto (PALS[0]) que avanza desde el extremo opuesto a la salida abierta: de abajo
+// arriba si la salida es 'N', de izquierda a derecha si es 'E'. Filo dentado en bandas de 3 px como la ruptura
+// (desfase 3((17i) mod 5)), tramado azul, filete oscuro en el frente y galones tenues hacia la salida.
+// Se dibuja en espacio de pantalla (sin sacudida ni cámara). Movimiento reducido: sin deriva ni latido.
+let blueHatch = null, blueHatchS = 0;
+function hatchPattern(ctx, p) {
+  const s = view.s;
+  if (!blueHatch || blueHatchS !== s) {
+    const n = Math.max(6, Math.round(7 * s)), c = canvas(n, n), g = c.getContext('2d');
+    g.strokeStyle = p.dark; g.lineWidth = Math.max(1, 0.9 * s); g.globalAlpha = 0.55;
+    g.beginPath(); g.moveTo(-1, n + 1); g.lineTo(n + 1, -1); g.moveTo(-1, 1); g.lineTo(1, -1); g.moveTo(n - 1, n + 1); g.lineTo(n + 1, n - 1); g.stroke();
+    blueHatch = { c, n }; blueHatchS = s;
+  }
+  const pat = ctx.createPattern(blueHatch.c, 'repeat');
+  if (pat && pat.setTransform && typeof DOMMatrix !== 'undefined') pat.setTransform(new DOMMatrix().scale(1 / s, 1 / s));
+  return pat;
+}
+export function drawBlueWave(ctx, t, bw = blueWave()) {
+  if (!bw.active || bw.u <= 0) return;
+  const p = PALS[0], H = view.H, top = view.T + UI.band, north = bw.side !== 'E', f = bw.front, red = view.reduced;
+  const S = north ? W : H; // eje a lo largo del frente
+  ctx.save();
+  ctx.setTransform(view.s, 0, 0, view.s, 0, 0);
+  // región tapada con el filo dentado: cada banda de 3 px adelanta j = 3((17i) mod 5) hacia la salida
+  const edges = [];
+  ctx.beginPath();
+  for (let i = 0, o = 0; o < S; i++, o += 3) {
+    const j = 3 * ((17 * i) % 5);
+    if (north) { const e = Math.max(top, f - j); edges.push(e); ctx.rect(o, e, 3, H + 24 - e); }
+    else { const e = Math.min(W, f + j); edges.push(e); ctx.rect(-24, o, e + 24, 3); }
+  }
+  ctx.save(); ctx.clip();
+  const pulse = bw.urgent && !red ? 0.06 * Math.sin(t * PI * 6) : 0;
+  ctx.globalAlpha = 0.74 + pulse; ctx.fillStyle = p.ink; ctx.fillRect(-24, -24, W + 48, H + 48);
+  const pat = hatchPattern(ctx, p);
+  if (pat) { ctx.globalAlpha = 0.5; ctx.fillStyle = pat; ctx.fillRect(-24, -24, W + 48, H + 48); }
+  // sombreado que se oscurece hacia el extremo de origen (la marea es más honda detrás)
+  ctx.globalAlpha = 1;
+  const g = north ? ctx.createLinearGradient(0, f, 0, H) : ctx.createLinearGradient(f, 0, 0, 0);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, p.dark);
+  ctx.globalAlpha = 0.28; ctx.fillStyle = g; ctx.fillRect(-24, -24, W + 48, H + 48);
+  // galones hacia la salida, en reserva de papel, cerca del frente
+  const drift = red ? 0 : (t * 26) % 28;
+  ctx.globalAlpha = 0.26 + (bw.urgent ? 0.14 : 0); ctx.strokeStyle = p.paper; ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  for (let k = 0; k < 3; k++) {
+    const d = 22 + k * 28 - drift; // distancia detrás del frente
+    for (let a = 26; a < S - 12; a += 48) {
+      if (north) { const y = f + d + 12; if (y < top || y > H) continue; ctx.moveTo(a - 7, y + 5); ctx.lineTo(a, y - 2); ctx.lineTo(a + 7, y + 5); }
+      else { const x = f - d - 12; if (x < 0 || x > W) continue; ctx.moveTo(x - 5, a - 7); ctx.lineTo(x + 2, a); ctx.lineTo(x - 5, a + 7); }
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+  // filete oscuro del frente y sombra rayada sobre lo que aún no se ha tragado
+  ctx.fillStyle = p.dark; ctx.globalAlpha = 0.95;
+  for (let i = 0, o = 0; o < S; i++, o += 3) {
+    const e = edges[i];
+    if (north) ctx.fillRect(o, e - 0.6, 3, 1.4); else ctx.fillRect(e - 0.8, o, 1.4, 3);
+  }
+  ctx.globalAlpha = 0.16; ctx.fillStyle = p.ink;
+  for (let i = 0, o = 0; o < S; i += 2, o += 6) {
+    const e = edges[i];
+    if (north) ctx.fillRect(o, e - 7, 1.2, 6); else ctx.fillRect(e + 1, o, 6, 1.2);
+  }
+  ctx.restore();
 }
 
 // ── Cambio de plancha ──
@@ -349,4 +490,4 @@ export function doublePrint(ctx, alpha = 0.3, d = 2) {
   drawWorld(ctx, world.ink, 0, STATIC);
   ctx.translate(-d, -d); ctx.globalAlpha = a;
 }
-const STATIC = { static: true };
+const STATIC = { static: true, double: true };

@@ -10,7 +10,8 @@ import { heatProgress } from './police.js';
 import { PI, rng, clamp01 } from './util.js';
 import { combatHUD } from './art/fx.js';
 import { S as ecstasy } from './ecstasy.js';
-import { drawHUD as roomHUD, transitioning } from './rooms.js'; // salas: cuota y salidas
+import { S as boss } from './boss.js';
+import { drawHUD as roomHUD, transitioning, exitsOpen, current } from './rooms.js'; // salas: cuota y salidas
 import { A } from './audio/engine.js';
 import { loadName } from './storage.js';
 
@@ -57,14 +58,14 @@ function widthOf(font, s, spacing = 0) {
 }
 // Cuerpo que hace caber s en maxW (nunca mayor que size).
 const fits = new Map();
-function fit(style, size, s, maxW, spacing = 0) {
-  const key = style + size + s + maxW;
+function fit(style, size, s, maxW, spacing = 0, family = SERIF) {
+  const key = style + size + s + maxW + family;
   let f = fits.get(key);
   if (!f) {
     const pre = style ? style + ' ' : '';
-    const w = widthOf(pre + size + 'px ' + SERIF, s, spacing);
+    const w = widthOf(pre + size + 'px ' + family, s, spacing);
     const k = Math.min(1, maxW / w), px = Math.floor(size * k * 2) / 2;
-    f = { font: pre + px + 'px ' + SERIF, px, spacing: spacing * k };
+    f = { font: pre + px + 'px ' + family, px, spacing: spacing * k };
     if (fits.size > 400) fits.clear();
     fits.set(key, f);
   }
@@ -103,8 +104,8 @@ function primary(c, p, id, label, y = view.H - view.B - UI.primary.dy) {
   text(c, label, x, y + 9, 'italic 27px ' + SERIF, on ? p.paper : p.dark);
 }
 // Secundario: cursiva subrayada, sin caja (la caja pálida sobre la calle parecía un control de app).
-function secondary(c, p, id, label, y = view.H - view.B - UI.secondary.dy) {
-  const { w, h } = UI.secondary, x = W / 2, on = pressedId() === id, font = 'italic 21px ' + SERIF;
+function secondary(c, p, id, label, y = view.H - view.B - UI.secondary.dy, x = W / 2, w = UI.secondary.w) {
+  const { h } = UI.secondary, on = pressedId() === id, font = 'italic 21px ' + SERIF;
   btns.push({ id, x, y, w, h });
   const tw = widthOf(font, label);
   text(c, label, x, y + 6, font, on ? p.ink : p.dark);
@@ -121,63 +122,78 @@ function corner(c, p, id, label, w, h) {
 export function walkHUD(c, stress, skip) {
   const p = PALS[0], L = view.L, T = view.T;
   band(c, p); box(c, L + 14, T + UI.rule, 376 - view.R - L - 14, 0.8, p.ink);
-  text(c, 'TENSIÓN', L + 16, T + 24, 'bold 12px ' + SANS, p.dark, 'left', 0.6);
+  text(c, 'TENSIO', L + 16, T + 24, 'bold 12px ' + SANS, p.dark, 'left', 0.6);
   const w = 160; box(c, L + 16, T + 33, w, 7, p.ink); box(c, L + 17, T + 34, w - 2, 5, p.paper); box(c, L + 16, T + 33, w * stress, 7, p.ink);
-  if (skip) corner(c, p, 'skip', 'Saltar', UI.skip.w, UI.skip.h);
+  if (skip) corner(c, p, 'skip', 'Praeteri', UI.skip.w, UI.skip.h);
   debugAudio(c, 0, view.H - view.B - 6);
 }
 export function hint(c, alpha) {
   if (alpha <= 0 || joy.active) return;
   const a = c.globalAlpha; c.globalAlpha = alpha;
-  text(c, view.coarse ? 'Arrastra para caminar' : 'Arrastra con el ratón para caminar', W / 2, view.H * 0.69, 'italic 22px ' + SERIF, PALS[0].dark);
+  text(c, view.coarse ? 'Trahe ut ambules' : 'Mure trahe ut ambules', W / 2, view.H * 0.69, 'italic 22px ' + SERIF, PALS[0].dark);
   c.globalAlpha = a;
 }
 
 // ── HUD de partida (rojo y huida) ──
 const lifeLabel = [];
-for (let i = 0; i <= 100; i++) lifeLabel.push('VIDA ' + i);
+for (let i = 0; i <= 100; i++) lifeLabel.push('VITA ' + i);
 let scoreN = -1, scoreS = '0', bonusN = -1, bonusS = '';
-// Barra de imprenta sin zona táctil. Llena en rojo y se vacía durante los cuatro segundos negros.
-function demonMeter(c, y, left, right, t = 0) {
-  const active = ecstasy.active, paper = '#F6F1E3', black = '#0B0A07', red = PALS[1].ink;
-  const u = clamp01(active ? 1 - ecstasy.t / ECSTASY.time : ecstasy.charge);
-  const warn = !active && u >= (ECSTASY.warnAt ?? 0.78);
-  const pulse = warn && !view.reduced && Math.floor(t * 10) % 2 === 1;
-  const label = warn ? 'DEMONIO · ¡VIENEN!' : 'DEMONIO';
-  const labelW = warn ? 124 : 90;
-  const x = active ? left : left + labelW + 2, width = right - x - (active ? 0 : 39);
-  const fill = active ? paper : pulse ? red : black;
-  const frame = active ? paper : warn ? (pulse ? red : black) : black;
-  box(c, 0, y - 1, W, 26, active ? black : paper);
-  if (!active) {
-    const lf = warn ? fit('bold', 13, label, labelW, 0.3) : { font: 'bold 15px ' + SERIF, spacing: 0.8 };
-    text(c, label, left, y + 16, lf.font, warn && pulse ? red : black, 'left', lf.spacing);
-    text(c, Math.floor(u * 100) + '%', right, y + 16, 'bold 11px ' + SANS, warn ? red : black, 'right');
-    if (warn) box(c, left, y + 20, labelW - 2, 2, pulse ? red : black);
+// Modo Demonio: sin medidor de carga (el umbral es oculto y aleatorio, ecstasy.js). Sólo cuando ya está activo,
+// una fina regla de hueso de 3 px al pie de la cabecera negra dice cuánto le queda.
+function demonFuse(c, y, left, right) {
+  const u = clamp01(1 - ecstasy.t / ECSTASY.time);
+  box(c, left, y, (right - left) * u, 3, '#F6F1E3');
+}
+
+const BOSS_PHASE_ROMAN = ['I', 'II', 'III'];
+const BOSS_PHASE_NAME = ['SOLIVM GLACIEI', 'TRES FACIES', 'IMPERATOR ABYSSI'];
+function bossBar(c, y, left, right, t, blackOn) {
+  if (!boss.active) return;
+  const p = PALS[1], paper = '#F6F1E3', black = '#0B0A07';
+  const bg = blackOn ? black : paper;
+  const fg = blackOn ? paper : p.dark;
+  const accent = blackOn ? paper : p.ink;
+  const w = right - left;
+  const u = clamp01(boss.maxHp > 0 ? boss.hp / boss.maxHp : 0);
+  const hurt = !view.reduced && boss.hurtT < 0.08;
+  const ph = Math.max(1, Math.min(3, boss.phase || 1));
+  const title = boss.dead ? 'LVCIFER · CECIDIT' : `LVCIFER · GRADVS ${BOSS_PHASE_ROMAN[ph - 1]}`;
+  const sub = boss.dead ? 'VICTVS' : `${BOSS_PHASE_NAME[ph - 1]} · ${Math.ceil(u * 100)}%`;
+
+  box(c, left - 4, y - 1, w + 8, 25, bg);
+  c.strokeStyle = fg; c.lineWidth = 0.8;
+  c.strokeRect(left - 4, y - 1, w + 8, 25);
+
+  text(c, title, left, y + 9, 'bold 9px ' + SANS, fg, 'left', 1.0);
+  text(c, sub, right, y + 9, fit('bold', 8.5, sub, Math.max(90, w - 118), 0.4, SANS).font, accent, 'right', 0.4);
+
+  const by = y + 13, bh = 8;
+  box(c, left, by, w, bh, fg);
+  box(c, left + 1, by + 1, w - 2, bh - 2, bg);
+  const fw = (w - 2) * u;
+  if (fw > 0.5) box(c, left + 1, by + 1, fw, bh - 2, hurt ? bg : accent);
+  for (const cut of [1 / 3, 2 / 3]) {
+    const nx = left + 1 + (w - 2) * cut;
+    box(c, nx - 0.75, by, 1.5, bh, cut <= u && !hurt ? bg : fg);
   }
-  box(c, x, y + 3, width, 16, frame);
-  box(c, x + 1.5, y + 4.5, width - 3, 13, active ? black : paper);
-  box(c, x + 2.5, y + 5.5, (width - 5) * u, 11, fill);
-  for (let i = 1; i < 20; i++) {
-    const dx = x + 2.5 + i * (width - 5) / 20;
-    box(c, dx, y + 5.5, 1, i % 5 ? 11 : 13, i / 20 <= u ? (active ? black : paper) : frame);
-  }
+  void t;
 }
 
 export function runHUD(c, pal, t, alpha = 1) {
   const p = PALS[pal], L = view.L, T = view.T, pl = world.player;
   const a0 = c.globalAlpha; c.globalAlpha = alpha;
   if (scoreN !== world.score) { scoreN = world.score; scoreS = fmt(scoreN); }
-  const sf = fit('bold', 29, scoreS, 132).font;
+  const sf = fit('bold', 26, scoreS, 132).font;
   if (world.phase === 'red' && ecstasy.active) {
     const x0 = L + 16, x1 = 374 - view.R;
     box(c, 0, 0, W, T + 70, '#0B0A07');
     const bone = '#F6F1E3';
-    text(c, 'DEMONIO', L + 16, T + 32, 'bold 21px ' + SERIF, bone, 'left', 0.6);
+    text(c, 'DAEMON', L + 16, T + 32, 'bold 21px ' + SERIF, bone, 'left', 0.6);
     text(c, scoreS, W / 2, T + 32, sf, bone);
-    text(c, ecstasy.kills + ' BAJAS', L + 16, T + 53, 'bold 11px ' + SANS, bone, 'left', 1);
+    text(c, ecstasy.kills + ' CAEDES', L + 16, T + 53, 'bold 11px ' + SANS, bone, 'left', 1);
     text(c, Math.max(0, ECSTASY.time - ecstasy.t).toFixed(1) + ' s', W / 2, T + 53, 'italic 16px ' + SERIF, bone);
-    demonMeter(c, T + 69, x0, x1, t);
+    demonFuse(c, T + 66, x0, x1);
+    if (!transitioning() && boss.active) bossBar(c, T + 72, x0, x1, t, true);
     if (ecstasy.t < 0.72) {
       const dt = ecstasy.t;
       const y = view.H * (pl.y < view.H / 2 ? 0.72 : 0.33);
@@ -187,8 +203,8 @@ export function runHUD(c, pal, t, alpha = 1) {
       if (!view.reduced) c.rotate(-0.055);
       box(c, -162, -41, 324, 76, '#0B0A07');
       for (const dy of [-37, 30]) box(c, -157, dy, 314, 1, bone);
-      text(c, 'M O D O', 0, -21, 'bold 11px ' + SANS, bone, 'center', 2);
-      text(c, 'DEMONIO', 0, 21, fit('bold', 53, 'DEMONIO', 305, 1).font, bone, 'center', 1);
+      text(c, 'M O D V S', 0, -21, 'bold 11px ' + SANS, bone, 'center', 2);
+      text(c, 'DAEMONIVM', 0, 21, fit('bold', 53, 'DAEMONIVM', 305, 1).font, bone, 'center', 1);
       c.restore();
     }
     corner(c, { ink: bone, dark: bone }, 'pause', 'Pausa', UI.pause.w, UI.pause.h);
@@ -216,9 +232,9 @@ export function runHUD(c, pal, t, alpha = 1) {
     }
   }
   c.globalAlpha = alpha;
-  text(c, 'BUSCA', L + 84, T + 53, 'bold 9px ' + SANS, p.dark, 'left', 0.6);
+  text(c, 'VIGILES', L + 84, T + 53, 'bold 9px ' + SANS, p.dark, 'left', 0.6);
   // marcador, cadena
-  text(c, scoreS, W / 2, T + 30, sf, p.dark);
+  text(c, scoreS, W / 2, T + 25, sf, p.dark);
   if (world.bonusT > 0 && world.phase === 'red') {
     if (bonusN !== world.bonus) { bonusN = world.bonus; bonusS = '+' + fmt(bonusN); }
     const bx = W / 2 + widthOf(sf, scoreS) / 2 + 5;
@@ -227,20 +243,23 @@ export function runHUD(c, pal, t, alpha = 1) {
   }
   if (pal === 1) {
     const m = Math.min(CHAIN.maxMult, 1 + Math.floor(world.chain / CHAIN.per));
-    text(c, world.frenzy ? 'FRENESÍ  ×5' : MULT[m], W / 2, T + 47, 'bold 10px ' + SANS, p.dark, 'center', 0.6);
+    text(c, world.frenzy ? 'FVROR  ×5' : MULT[m], W / 2, T + 39, 'bold 11px ' + SANS, p.dark, 'center', 0.6);
     const uw = 78 * (world.chain ? world.chainT / CHAIN.time : 0);
-    box(c, W / 2 - uw / 2, T + 52, uw, 2, p.ink);
+    box(c, W / 2 - uw / 2, T + 42, uw, 2, p.ink);
   }
   corner(c, p, 'pause', 'Pausa', UI.pause.w, UI.pause.h);
-  // regla de fase: LOCURA en rojo (parpadeo a 4 Hz bajo 0,25), TENSIÓN en la huida
+  // regla de fase: INSANIA en rojo (parpadeo a 4 Hz bajo 0,25), TENSIO en la huida
   const x0 = L + 16, x1 = 374 - view.R, y = T + 64, v = pal === 1 ? world.madness : Math.min(1, world.flightT / 10);
   box(c, x0, y + 1, x1 - x0, 0.8, p.ink);
   const blink = !view.reduced && pal === 1 && world.madness < 0.25 && Math.floor(t * 8) % 2;
   if (!blink) box(c, x0, y, (x1 - x0) * v, 3, p.dark);
-  text(c, pal === 1 ? 'LOCURA' : 'TENSIÓN', x1, T + 61, 'bold 9px ' + SANS, p.dark, 'right', 0.6);
-  if (world.phase === 'red' && !transitioning()) demonMeter(c, T + 69, x0, x1, t);
-  roomHUD(c, p, alpha, t); // salas (rooms.js): «SALA · bajas / cuota» o «SALIDAS ABIERTAS» sobre la regla
-  if (!transitioning() && (world.phase === 'red' || world.phase === 'flight')) combatHUD(c, pal, t);
+  text(c, pal === 1 ? 'INSANIA' : 'TENSIO', x1, T + 61, 'bold 9px ' + SANS, p.dark, 'right', 0.6);
+  if (!transitioning() && boss.active) {
+    text(c, 'IX · COCYTVS · IMPERATOR', W / 2, T + 61, 'bold 8px ' + SANS, p.dark, 'center', 0.9);
+    bossBar(c, T + 72, x0, x1, t, false);
+  }
+  roomHUD(c, p, alpha, t);
+  if (!transitioning() && (world.phase === 'red' || world.phase === 'flight')) combatHUD(c, pal, t, exitsOpen() && current()?.exits[0]?.side === 'N');
   debugAudio(c, pal, view.H - view.B - 24);
   c.globalAlpha = a0;
 }
@@ -250,8 +269,33 @@ export function revealBand(c, alpha) {
   const p = PALS[0];
   band(c, p); box(c, 14 + view.L, view.T + UI.rule, 362 - view.L - view.R, 0.8, p.ink);
   const a = c.globalAlpha; c.globalAlpha = alpha;
-  const f = fit('italic', 36, 'Eran personas.', 330 - view.L - view.R);
-  text(c, 'Eran personas.', W / 2, view.T + 44, f.font, p.dark);
+  const f = fit('italic', 36, 'Homines erant.', 330 - view.L - view.R);
+  text(c, 'Homines erant.', W / 2, view.T + 44, f.font, p.dark);
+  c.globalAlpha = a;
+}
+
+export function victoryBand(c, alpha, t = 0) {
+  const T = view.T, H = view.H, a = c.globalAlpha;
+  const gold = '#F2C14E', bone = '#F6F1E3', night = '#0B0A07';
+  c.globalAlpha = clamp01(alpha) * 0.94;
+  box(c, 0, 0, W, T + UI.band, night);
+  c.globalAlpha = clamp01(alpha);
+  box(c, 14 + view.L, T + UI.rule, 362 - view.L - view.R, 1, gold);
+  text(c, 'INFERNVM CONFECTVM · PROVIDENTIA', W / 2, T + 22, 'bold 9.5px ' + SANS, gold, 'center', 1.8);
+  const quote = '«Et inde exivimus iterum visuri stellas.»';
+  const f = fit('italic', 21, quote, 344 - view.L - view.R);
+  text(c, quote, W / 2, T + 50, f.font, bone);
+
+  if (world.phase === 'victory') {
+    const cy = H * 0.62;
+    const pulse = view.reduced ? 1 : 0.9 + 0.1 * Math.sin(t * 2.6);
+    c.globalAlpha = clamp01(alpha) * pulse;
+    box(c, W / 2 - 44, cy - 30, 88, 0.8, gold);
+    text(c, 'IX / IX CIRCVLI · LVCIFER VICTVS', W / 2, cy - 10, 'bold 10px ' + SANS, gold, 'center', 1.9);
+    const it = 'Per aspera ad stellas';
+    text(c, it, W / 2, cy + 16, fit('italic', 20, it, 326 - view.L - view.R).font, bone);
+    box(c, W / 2 - 44, cy + 32, 88, 0.8, gold);
+  }
   c.globalAlpha = a;
 }
 
@@ -380,8 +424,8 @@ function bakePlaten(inv) {
   // placa de fabricante
   const lx = W / 2 - 66, ly = 34;
   box(g, lx, ly, 132, 30, ink); g.strokeStyle = cut; g.lineWidth = 1; g.strokeRect(lx + 0.5, ly + 0.5, 131, 29); g.lineWidth = 0.4; g.strokeRect(lx + 3, ly + 3, 126, 24);
-  text(g, 'PRENSA HIDRÁULICA', W / 2, ly + 15, 'bold 8px ' + SANS, cut, 'center', 1.6);
-  text(g, '200 T  ·  Nº 17', W / 2, ly + 24, 'bold 7px ' + SANS, cut, 'center', 1.4);
+  text(g, 'PRELVM HYDRAVLICVM', W / 2, ly + 15, 'bold 8px ' + SANS, cut, 'center', 1.6);
+  text(g, 'CC T  ·  N. XVII', W / 2, ly + 24, 'bold 7px ' + SANS, cut, 'center', 1.4);
   // banda de peligro
   const y0 = body, y1 = PH - 9;
   box(g, 0, y0, W, 1.1, cut); box(g, 0, y1 - 1.1, W, 1.1, cut);
@@ -580,11 +624,11 @@ export function title(c, best, soundOn, t) {
   c.restore();
 
   // el resto de la página se estampa después, por orden
-  const who = loadName(), rec = who ? `Récord · ${fmt(best)} · ${who}` : 'Récord · ' + fmt(best);
+  const who = loadName(), rec = who ? `Apex · ${fmt(best)} · ${who}` : 'Apex · ' + fmt(best);
   stampIn(c, q, SLAM.record, () => text(c, rec, W / 2, H * 0.34, fit('italic', 22, rec, W - 40 - view.L - view.R).font, p.dark));
-  stampIn(c, q, SLAM.warn, () => text(c, 'VIOLENCIA GRÁFICA EXTREMA', W / 2, H - view.B - 164, 'bold 10px ' + SANS, p.dark, 'center', 2.2));
-  if (q >= SLAM.start) stampIn(c, q, SLAM.start, () => primary(c, p, 'start', 'Empezar'));
-  if (q >= SLAM.sound) stampIn(c, q, SLAM.sound, () => secondary(c, p, 'sound', soundOn ? 'Sonido · Sí' : 'Sonido · No'));
+  stampIn(c, q, SLAM.warn, () => text(c, 'VIS GRAPHICA EXTREMA', W / 2, H - view.B - 164, 'bold 10px ' + SANS, p.dark, 'center', 2.2));
+  if (q >= SLAM.start) stampIn(c, q, SLAM.start, () => primary(c, p, 'start', 'Incipe'));
+  if (q >= SLAM.sound) stampIn(c, q, SLAM.sound, () => secondary(c, p, 'sound', soundOn ? 'Sonus · Ita' : 'Sonus · Non'));
   // los botones se registran una sola vez aunque el doble registro los dibuje dos veces
   dedupe();
   debugAudio(c, 0, H - view.B - 6);
@@ -607,46 +651,75 @@ function sheet(c, p, y0, y1) {
 }
 export function result(c, r) {
   const p = PALS[0], H = view.H;
-  sheet(c, p, 0.20 * H, 0.60 * H);
-  text(c, 'Insanity', W / 2, 0.27 * H, fit('bold', 40, 'Insanity', 290, -2).font, p.dark, 'center', -2);
-  // puntos: cifra en negrita grande y la palabra en cursiva, sobre la misma línea base
-  const num = fmt(r.score), nf = fit('bold', 40, num + ' ', 220), wf = 'italic 24px ' + SERIF;
-  const wn = widthOf(nf.font, num), ww = widthOf(wf, ' puntos'), x = W / 2 - (wn + ww) / 2;
-  text(c, num, x, 0.35 * H + 4, nf.font, p.dark, 'left');
-  text(c, ' puntos', x + wn, 0.35 * H + 4, wf, p.dark, 'left');
-  box(c, W / 2 - 30, 0.385 * H, 60, 0.8, p.ink);
-  const who = loadName();
-  const rec = (r.newBest ? '¡Nuevo récord! · ' : 'Récord · ') + fmt(r.best) + (who ? ' · ' + who : '');
-  text(c, rec, W / 2, 0.42 * H + 4, fit('italic', 21, rec, 306).font, p.dark);
-  const people = r.kills === 1 ? '1 persona' : fmt(r.kills) + ' personas';
-  const line = r.agents ? people + ' · ' + fmt(r.agents) + ' de uniforme' : people;
-  text(c, line, W / 2, 0.49 * H, fit('', 19, line, 300).font, p.dark);
   const rooms = r.rooms?.rooms || [];
-  text(c, 'Tiempo · ' + mmss(r.time), W / 2, (rooms.length > 1 ? 0.53 : 0.55) * H, '19px ' + SERIF, p.dark);
+  const tall = !!r.victory || rooms.length > 4;
+  // y1 DEBE permanecer en 0.60 * H para no solapar la banda DOM de ranking (--ranking-summary-y = 0.60 * H + 5px)
+  const y0 = (tall ? 0.145 : 0.20) * H, y1 = 0.60 * H;
+  sheet(c, p, y0, y1);
+  text(c, 'Insanity', W / 2, (tall ? 0.205 : 0.27) * H, fit('bold', tall ? 36 : 40, 'Insanity', 290, -2).font, p.dark, 'center', -2);
+  if (r.victory) {
+    const sy = 0.242 * H, sw = 248, sh = 22;
+    box(c, W / 2 - sw / 2, sy - sh / 2, sw, sh, p.dark);
+    box(c, W / 2 - sw / 2 + 2, sy - sh / 2 + 2, sw - 4, sh - 4, p.paper);
+    text(c, 'PROVIDENTIA · IX/IX CIRCVLI', W / 2, sy + 4, 'bold 10.5px ' + SANS, p.dark, 'center', 1.4);
+  }
+  // puntos: cifra en negrita grande y la palabra en cursiva, sobre la misma línea base
+  const scoreY = (tall ? 0.312 : 0.35) * H + 4;
+  const num = fmt(r.score), nf = fit('bold', tall ? 36 : 40, num + ' ', 220), wf = 'italic 22px ' + SERIF;
+  const wn = widthOf(nf.font, num), ww = widthOf(wf, ' puncta'), x = W / 2 - (wn + ww) / 2;
+  text(c, num, x, scoreY, nf.font, p.dark, 'left');
+  text(c, ' puncta', x + wn, scoreY, wf, p.dark, 'left');
+  box(c, W / 2 - 30, (tall ? 0.344 : 0.385) * H, 60, 0.8, p.ink);
+  const who = loadName();
+  const rec = (r.newBest ? 'Novus apex! · ' : 'Apex · ') + fmt(r.best) + (who ? ' · ' + who : '');
+  text(c, rec, W / 2, (tall ? 0.382 : 0.42) * H + 4, fit('italic', 20, rec, 306).font, p.dark);
+  const people = r.kills === 1 ? '1 homo' : fmt(r.kills) + ' homines';
+  const line = r.agents ? people + ' · ' + (r.agents === 1 ? '1 vigil' : fmt(r.agents) + ' vigiles') : people;
+  text(c, line, W / 2, (tall ? 0.435 : 0.49) * H, fit('', 18, line, 300).font, p.dark);
+  const circleInfo = r.victory
+    ? (r.victoryBonus ? `Lucifer victus · +${fmt(r.victoryBonus)}` : 'Lucifer victus · IX/IX')
+    : (r.rooms?.circle ? `Circulus ${r.rooms.roman} (${r.rooms.circle}/9)` : '');
+  const timeLine = circleInfo ? `Tempus · ${mmss(r.time)}  ·  ${circleInfo}` : 'Tempus · ' + mmss(r.time);
+  text(c, timeLine, W / 2, (tall ? 0.480 : (rooms.length > 1 ? 0.53 : 0.55)) * H, fit('', 17.5, timeLine, 302).font, p.dark);
   if (rooms.length > 1) {
-    for (let i = 0; i < rooms.length; i += 3) {
-      const row = rooms.slice(i, i + 3).map(x => x.short + ' ' + fmt(x.kills)).join('  ·  ');
-      const font = 'bold 10px ' + SANS;
-      const scale = Math.min(1, 298 / widthOf(font, row, 0.5));
-      c.save(); c.translate(W / 2, H * 0.56 + i * 5); c.scale(scale, 1);
-      text(c, row, 0, 0, font, p.ink, 'center', 0.5); c.restore();
+    const perRow = rooms.length > 6 ? 5 : 3;
+    const rows = [];
+    for (let i = 0; i < rooms.length; i += perRow) {
+      rows.push(rooms.slice(i, i + perRow).map(rm => (rm.roman || rm.short) + ' ' + fmt(rm.kills)).join(' · '));
+    }
+    const baseY = tall ? 0.528 * H : 0.56 * H;
+    const stepY = rows.length > 2 ? 14 : 16;
+    for (let rIdx = 0; rIdx < rows.length && baseY + rIdx * stepY < y1 - 10; rIdx++) {
+      const row = rows[rIdx], font = 'bold 9.5px ' + SANS;
+      const scale = Math.min(1, 298 / Math.max(1, widthOf(font, row, 0.4)));
+      c.save(); c.translate(W / 2, baseY + rIdx * stepY); c.scale(scale, 1);
+      text(c, row, 0, 0, font, p.ink, 'center', 0.4); c.restore();
     }
   }
   const rankY = H - view.B - UI.primary.dy - UI.primary.h / 2 - 44;
-  box(c, W / 2 - 117, rankY - 21, 234, 42, p.paper);
-  secondary(c, p, 'ranking', 'Clasificación mundial', rankY);
+  // En pantallas cortas, liberar sitio para el nombre y el aviso de validación.
+  const compact = (rankY - H * 0.60) * view.k < 114;
+  if (!compact) {
+    box(c, W / 2 - 117, rankY - 21, 234, 42, p.paper);
+    secondary(c, p, 'ranking', 'Ordo mundi', rankY);
+  }
   foot(c, p);
-  primary(c, p, 'retry', 'Reintentar');
-  secondary(c, p, 'home', 'Volver al inicio');
+  primary(c, p, 'retry', 'Iterum');
+  if (compact) {
+    const y = H - view.B - UI.secondary.dy;
+    secondary(c, p, 'ranking', 'Ordo mundi', y, W / 4, 176);
+    secondary(c, p, 'home', 'Ad initium', y, W * 3 / 4, 176);
+  } else secondary(c, p, 'home', 'Ad initium');
 }
 export function pause(c, pal) {
+  btns.length = 0; // sólo las acciones de pausa reciben gestos
   const p = PALS[pal], H = view.H, a = c.globalAlpha;
   c.globalAlpha = 0.35; box(c, 0, 0, W, H, p.paper); c.globalAlpha = a;
   sheet(c, p, 0.40 * H, 0.56 * H);
-  text(c, 'En pausa', W / 2, 0.48 * H + 12, 'italic 38px ' + SERIF, p.dark);
+  text(c, 'In mora', W / 2, 0.48 * H + 12, 'italic 38px ' + SERIF, p.dark);
   foot(c, p);
-  primary(c, p, 'resume', 'Continuar');
-  secondary(c, p, 'quit', 'Volver al inicio');
+  primary(c, p, 'resume', 'Perge');
+  secondary(c, p, 'quit', 'Ad initium');
 }
 // En horizontal: el lienzo cubre la ventana y se dibuja en px CSS, con su propio encuadre.
 export function rotate(c) {
@@ -663,7 +736,7 @@ export function rotate(c) {
   c.lineWidth = 1; c.beginPath(); c.arc(cx, cy, 40, -PI * 0.95, -PI * 0.55); c.stroke();
   const ax = cx + 40 * Math.cos(-PI * 0.55), ay = cy + 40 * Math.sin(-PI * 0.55);
   c.beginPath(); c.moveTo(ax - 6, ay - 3); c.lineTo(ax, ay); c.lineTo(ax - 4, ay + 6); c.stroke();
-  text(c, 'Gira el móvil', cx, cy + 82, 'italic 30px ' + SERIF, p.dark);
+  text(c, 'Verte machinam', cx, cy + 82, 'italic 30px ' + SERIF, p.dark);
 }
 
 // ── Carga: prueba de imprenta. La caja del logotipo queda vacía, con marcas de corte, hasta el golpe. ──
@@ -681,14 +754,14 @@ export function loading(c, u, gate) {
   const rx = W / 2, ry = y1 + 26;
   c.beginPath(); c.arc(rx, ry, 5, 0, 2 * PI); c.moveTo(rx - 9, ry); c.lineTo(rx + 9, ry); c.moveTo(rx, ry - 9); c.lineTo(rx, ry + 9); c.stroke();
   const w = 160, x = W / 2 - w / 2, y = H * 0.5;
-  text(c, gate ? 'IMPRESO' : 'IMPRIMIENDO', x, y - 9, 'bold 12px ' + SANS, p.dark, 'left', 0.6);
+  text(c, gate ? 'IMPRESSVM' : 'IMPRIMENS', x, y - 9, 'bold 12px ' + SANS, p.dark, 'left', 0.6);
   text(c, Math.floor(u * 100) + ' %', x + w, y - 9, 'bold 12px ' + SANS, p.dark, 'right', 0.6);
   box(c, x, y, w, 7, p.ink); box(c, x + 1, y + 1, w - 2, 5, p.paper); box(c, x, y, w * u, 7, p.ink);
   if (gate) {
-    const label = view.coarse ? 'Toca para entrar' : 'Haz clic para entrar', f = 'italic 26px ' + SERIF, tw = widthOf(f, label);
+    const label = view.coarse ? 'Tange ut intres' : 'Preme ut intres', f = 'italic 26px ' + SERIF, tw = widthOf(f, label);
     text(c, label, W / 2, y + 62, f, p.dark);
     box(c, W / 2 - tw / 2, y + 69, tw, 0.85, p.ink);
     btns.length = 0; btns.push({ id: 'enter', x: W / 2, y: H / 2, w: W * 4, h: H * 2 });
   }
-  text(c, 'VIOLENCIA GRÁFICA EXTREMA', W / 2, H - view.B - 164, 'bold 10px ' + SANS, p.dark, 'center', 2.2);
+  text(c, 'VIS GRAPHICA EXTREMA', W / 2, H - view.B - 164, 'bold 10px ' + SANS, p.dark, 'center', 2.2);
 }

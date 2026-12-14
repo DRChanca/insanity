@@ -42,7 +42,9 @@ try { mqReduced.addEventListener('change', e => { view.reduced = e.matches; }); 
 function viewport() {
   let w = window.innerWidth, h = window.innerHeight;
   const vv = window.visualViewport;
-  if (vv && vv.scale === 1) { w = Math.min(w, Math.round(vv.width)); h = Math.min(h, Math.round(vv.height)); }
+  // En resultado, el teclado sólo recorta la zona visible del formulario, sin girar ni rehornear el juego.
+  const ranking = document.getElementById('insanity-ranking');
+  if (vv && vv.scale === 1 && (!ranking || ranking.hidden)) { w = Math.min(w, Math.round(vv.width)); h = Math.min(h, Math.round(vv.height)); }
   return { w: Math.max(1, w), h: Math.max(1, h) };
 }
 

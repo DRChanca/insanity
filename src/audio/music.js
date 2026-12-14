@@ -4,6 +4,7 @@
 // más capas originales sintetizadas a compás (subgrave, doble bombo, octava fuzz, palm-mute en Mi frigio, plato
 // industrial china y realimentación disonante) que suben con bajas, tiempo en rojo, poderes, salas y bestiales.
 import { A, now, onContext, gain, filter, setQ, voice, killAll, fade, MASTER, suspendAfter, setPaused, tagPause, resumeAudio } from './engine.js';
+import { walkBeat } from '../config.js';
 import { world } from '../world.js';
 import { snd, presences, recentKills, resetKills, recipes } from './sfx.js';
 
@@ -25,18 +26,36 @@ const tracks = Object.fromEntries(Object.keys(FILES).map(k => [k, {}])); // {byt
 const c = x => Math.max(0, Math.min(1, x));
 const db = x => 10 ** (x / 20);
 
-// ── Escalada (3.4): puntos = bajas + segundos en rojo / 3 + poderes + salas + ataques bestiales; la busca pone suelo ──
-export const ESC = { th: [0, 25, 65, 120, 200], top: 290, kill: 1, redSec: 1 / 3, room: 12, revisit: 4, bestial: 15, power: 8, heatFloor: [0, 0, 1, 2, 3, 4] };
+// ── Círculos del Infierno (descenso de Dante) y alias legados ──
+export const ROOM_ALIAS = { oficinas: 'limbo', plato: 'lujuria', banco: 'avaricia', congreso: 'fraude' };
+export const CIRCLES = ['calle', 'limbo', 'lujuria', 'gula', 'avaricia', 'ira', 'herejia', 'violencia', 'fraude', 'cocito'];
+export const CIRCLE_INDEX = Object.fromEntries(CIRCLES.map((id, i) => [id, i]));
+const resolveRoom = id => (id ? (ROOM_ALIAS[id] || id) : 'calle');
+
+// ── Escalada (3.4): puntos = bajas + segundos en rojo / 3 + poderes + salas + ataques bestiales; busca, círculo y jefe ponen suelo ──
+export const ESC = {
+  th: [0, 25, 65, 120, 200], top: 290, kill: 1, redSec: 1 / 3, room: 12, revisit: 4, bestial: 15, power: 8,
+  heatFloor: [0, 0, 1, 2, 3, 4],
+  circleFloor: [0, 0, 1, 1, 2, 2, 3, 3, 4, 4],
+  circleUFloor: [0, 0.45, 0, 0.55, 0, 0.55, 0, 0.6, 0.25, 0.8],
+};
 const E = { pts: 0, redT: 0, bonus: 0, rooms: new Set(), bestial: 0, powers: 0, tier: 0, u: 0, at: [0, 0, 0, 0, 0] };
 function escReset() { Object.assign(E, { pts: 0, redT: 0, bonus: 0, bestial: 0, powers: 0, tier: 0, u: 0, at: [0, 0, 0, 0, 0] }); E.rooms = new Set(['calle']); }
 escReset();
+const bossPhaseNum = () => (M.boss && typeof M.boss.phase === 'number' ? M.boss.phase : 0);
 function escUpdate(dt) {
   if (M.mode === 'red' && !M.ext) E.redT += dt;
   E.pts = (world.kills || 0) * ESC.kill + E.redT * ESC.redSec + E.bonus;
   let k = 0; while (k < 4 && E.pts >= ESC.th[k + 1]) k++;
-  const tier = Math.max(E.tier, k, ESC.heatFloor[Math.max(0, Math.min(5, world.level | 0))]);
+  const ci = Math.max(0, Math.min(9, M.circle | 0));
+  const cf = ESC.circleFloor[ci] || 0;
+  const bp = bossPhaseNum(), bf = bp >= 2 ? 4 : bp === 1 ? 3 : 0;
+  const tier = Math.max(E.tier, k, ESC.heatFloor[Math.max(0, Math.min(5, world.level | 0))], cf, bf);
   if (tier > E.tier) { for (let i = E.tier + 1; i <= tier; i++) E.at[i] = now(); E.tier = tier; policy(); }
-  E.u = c(tier < 4 ? (E.pts - ESC.th[tier]) / (ESC.th[tier + 1] - ESC.th[tier]) : (E.pts - ESC.th[4]) / (ESC.top - ESC.th[4]));
+  const rawU = c(tier < 4 ? (E.pts - ESC.th[tier]) / (ESC.th[tier + 1] - ESC.th[tier]) : (E.pts - ESC.th[4]) / (ESC.top - ESC.th[4]));
+  const cu = tier === cf ? (ESC.circleUFloor[ci] || 0) : 0;
+  const bu = bf && tier === bf ? (bp === 3 ? 1 : bp === 2 ? 0.65 : 0.45) : 0;
+  E.u = Math.max(rawU, cu, bu);
 }
 // Avance dentro del escalón que suena: si ya se ganó otro más alto y aún no ha entrado, el que suena va al máximo.
 const uPlay = () => (E.tier > M.playTier ? 1 : E.u);
@@ -119,7 +138,8 @@ export function memory() {
 // ── Estado ──
 const M = { noc: null, nocPos: 0, nocCut: 0, nocWait: 0, nocT: 0, metal: null, metalKey: null, tM: 0, P: 0.375, mode: 'off', stress: 0, beds: {}, hb: 0,
   fallbackOn: false, fallbackUntil: Infinity, walkEv: {}, steps: new Map(), lpRest: 20000, slamHold: 0,
-  playTier: 0, inRun: false, next: null, oldKeep: null, freed: 0, ext: null, frz: null, room: 'calle', roomNext: {}, freeAt: 0 };
+  playTier: 0, inRun: false, next: null, oldKeep: null, freed: 0, ext: null, frz: null, room: 'calle', circle: 0, roomNext: {}, freeAt: 0,
+  boss: null, bossBeatAt: 0 };
 
 // ── Nocturno con su cadena de degradación (3.2) ──
 function nocChain() {
@@ -306,14 +326,15 @@ function beat(t, g, fmul = 1, single = false, second = 0.15) {
 }
 function scheduleBeats() {
   const t = now(), horizon = t + 0.1, pl = world.player, low = pl && pl.lowLife && M.mode === 'red' ? 1.6 : 1;
+  const bp = bossPhaseNum();
+  if (M.ext) { extBeats(t, horizon); return; }            // éxtasis: rejilla a media velocidad (también durante el jefe)
   if (M.mode === 'walk' || M.mode === 'flight') {
-    if (M.mode === 'walk' && world.walkT < 6) return;
+    if (M.mode === 'walk' && walkBeat(world.walkT) < 6) return;
     const s = M.stress, period = 1 - 0.58 * s, g = 0.25 + 0.45 * c((s - 0.44) / 0.54);
     if (M.hb < t) M.hb = t + 0.02;
     while (M.hb < horizon) { beat(M.hb, g); M.hb += period; }
   } else if (M.mode === 'red') {
     if (M.frz) return;                                   // tiempo parado (Hostia): ni latido ni capas
-    if (M.ext) { extBeats(t, horizon); return; }          // éxtasis: rejilla a media velocidad
     const segs = [{ t0: M.tM, P: M.P, until: M.next && M.next.chain ? M.next.tC : Infinity, chain: M.metal }];
     if (M.next && M.next.chain) segs.push({ t0: M.next.tC, P: M.next.P, until: Infinity, chain: M.next.chain });
     for (const g of segs) {
@@ -322,10 +343,18 @@ function scheduleBeats() {
         const bt = g.t0 + k * g.P; if (bt < t - 0.002 || bt <= M.hb + 1e-4) continue;
         if (world.frenzy) pump(bt);
         if (k % (world.frenzy ? 1 : 2) === 0) beat(bt, (world.frenzy ? 0.45 : 0.3) * low, 1, false, g.P < 0.32 && world.frenzy ? 0.12 : 0.15);
-        if (M.fallbackOn && bt < M.fallbackUntil) fallbackBeat(bt);
+        if (M.fallbackOn && bt < M.fallbackUntil && !bp) fallbackBeat(bt);
         if (g.chain) layerBeat(g.chain, k, bt, g.P);
+        if (bp && M.boss) bossBeat(M.boss, k, bt, g.P, !!g.chain);
         M.hb = bt;
       }
+    }
+  } else if (bp && M.boss && !M.frz) {
+    const B = M.boss, from = Math.max(t, M.bossBeatAt + 1e-4);
+    for (let k = Math.max(0, Math.ceil((from - B.t0) / B.P - 1e-6)); B.t0 + k * B.P < horizon; k++) {
+      const bt = B.t0 + k * B.P; if (bt < t - 0.002 || bt <= M.bossBeatAt + 1e-4) continue;
+      bossBeat(B, k, bt, B.P, false);
+      M.bossBeatAt = bt;
     }
   }
 }
@@ -348,7 +377,7 @@ function otherSteps() {
     const s = M.steps.get(e) || { x: e.x, y: e.y, acc: 0 }; M.steps.set(e, s);
     s.acc += Math.hypot(e.x - s.x, e.y - s.y); s.x = e.x; s.y = e.y;
     const every = walk ? 27 : 43;
-    if (s.acc >= every) { s.acc %= every; if (i < 2) snd(walk ? 'paso_azul' : 'paso_rojo', { x: e.x, y: e.y, walkT: 0, gain: walk ? (world.walkT >= 10 ? 0.5 : 0.3) : 0.35 }); }
+    if (s.acc >= every) { s.acc %= every; if (i < 2) snd(walk ? 'paso_azul' : 'paso_rojo', { x: e.x, y: e.y, walkT: 0, gain: walk ? (walkBeat(world.walkT) >= 10 ? 0.5 : 0.3) : 0.35 }); }
   }
   for (const e of M.steps.keys()) if (!seen.has(e)) M.steps.delete(e);
 }
@@ -361,7 +390,10 @@ const MIX = [[1.20, 0, -3, 0], [1.25, 1, -1, 0.08], [1.32, 2, 0.5, 0.16], [1.38,
 const UMIX = { g: 0.05, lo: 1.8, hi: 1.5, sat: 0.10 };
 function mixFor(tier, u, fr) {
   const [g, lo, hi, sat] = MIX[tier];
-  return { g: g * (1 + UMIX.g * u) * (fr ? 1.12 : 1), lo: lo + UMIX.lo * u, hi: hi + UMIX.hi * u + (fr ? 3 : 0), sat: sat + UMIX.sat * u + (fr ? 0.25 : 0) };
+  const bp = bossPhaseNum();
+  const bossHi = bp === 3 ? 1.8 : bp === 2 ? 1.0 : bp === 1 ? 0.4 : 0;
+  const bossSat = bp === 3 ? 0.08 : bp === 2 ? 0.05 : 0;
+  return { g: g * (1 + UMIX.g * u) * (fr ? 1.12 : 1), lo: lo + UMIX.lo * u, hi: hi + UMIX.hi * u + (fr ? 3 : 0) + bossHi, sat: sat + UMIX.sat * u + (fr ? 0.25 : 0) + bossSat };
 }
 // Capas sintéticas originales a compás (3.4):
 //   sub:    golpes de subgrave (1 = pulso 1, 2 = pulsos 1 y 3).
@@ -378,6 +410,13 @@ export function layersFor(tier, u) {
     case 3: return { sub: 2, dk: 3, fz: 0.75 + 0.2 * u, chug: u >= 0.5 ? 3 : 2, cym: 2, shriek: 0.35 + 0.25 * u };
     default: return { sub: 2, dk: u >= 0.35 ? 4 : 3, fz: 1, chug: 3, cym: 2, shriek: 0.7 + 0.3 * u };
   }
+}
+function activeLayers(tier, u) {
+  const L = layersFor(tier, u), bp = bossPhaseNum();
+  if (!bp) return L;
+  if (bp === 1) return { sub: 2, dk: Math.max(L.dk, 2), fz: Math.max(L.fz, 0.8), chug: Math.max(L.chug, 2), cym: Math.max(L.cym, 1), shriek: Math.max(L.shriek, 0.35) };
+  if (bp === 2) return { sub: 2, dk: 4, fz: Math.max(L.fz, 0.95), chug: 3, cym: 2, shriek: Math.max(L.shriek, 0.7) };
+  return { sub: 2, dk: 4, fz: 1, chug: 3, cym: 2, shriek: 1 };
 }
 // Picos de las capas originales antes de musGanancia (calibrados para no tapar bajas ni disparar el limitador).
 export const LAY = { kick: 0.19, click: 0.055, sub: 0.34, fz: 0.15, chug: 0.14, cym: 0.085, shriek: 0.055 };
@@ -415,7 +454,7 @@ function metalChain(key, when, tier, pos = 0) {
   shO1.type = 'sawtooth'; shO2.type = 'sawtooth'; shO1.frequency.value = I.shriek[0]; shO2.frequency.value = I.shriek[1]; shO2.detune.value = 7; shW.curve = A.curves.sucia;
   shO1.connect(shMix); shO2.connect(shMix); shMix.connect(shW); shW.connect(shF); shF.connect(shE); shE.connect(sum);
 
-  const u = E.tier > tier ? 1 : E.u, P = mixFor(tier, u, world.frenzy), L = layersFor(tier, u);
+  const u = E.tier > tier ? 1 : E.u, P = mixFor(tier, u, world.frenzy), L = activeLayers(tier, u);
   ls.gain.value = P.lo; hs.gain.value = P.hi; send.gain.value = P.sat; dry.gain.value = 1 - SAT_DRY * P.sat; fz.gain.value = LAY.fz * L.fz;
   const srcs = [s, kO, kN, sO, cO1, cO2, cyN, cyO1, cyO2, shO1, shO2];
   s.start(when, T.loopStart + pos);
@@ -448,7 +487,7 @@ function shriekSwell(m, t, p, beat) {
 // Un pulso de la rejilla de la pista: capas originales que tocan en él (el patrón se fija en cada compás).
 function layerBeat(m, k, bt, P) {
   const inBar = k % 4, bar = Math.floor(k / 4);
-  if (inBar === 0) m.lv = layersFor(m.tier, m.tier < E.tier ? 1 : E.u);
+  if (inBar === 0) m.lv = activeLayers(m.tier, m.tier < E.tier ? 1 : E.u);
   if (bt >= m.fillFrom - 1e-4) return;                   // el relleno de la transición sustituye a las capas
   const L = m.lv, u = m.tier < E.tier ? 1 : E.u;
   if ((L.sub >= 1 && inBar === 0) || (L.sub >= 2 && inBar === 2)) subHit(m, bt, LAY.sub * (0.75 + 0.25 * u));
@@ -471,7 +510,7 @@ function layerBeat(m, k, bt, P) {
 }
 function applyMix(ramp = 0.4, at = null) {
   const m = M.metal; if (!m || !A.ctx) return;
-  const t = at ?? now(), tc = Math.max(0.005, ramp / 3), u = uPlay(), P = mixFor(m.tier, u, world.frenzy), L = layersFor(m.tier, u);
+  const t = at ?? now(), tc = Math.max(0.005, ramp / 3), u = uPlay(), P = mixFor(m.tier, u, world.frenzy), L = activeLayers(m.tier, u);
   A.nodes.mus.gain.setTargetAtTime(P.g, t, tc);
   m.ls.gain.setTargetAtTime(P.lo, t, tc); m.hs.gain.setTargetAtTime(P.hi, t, tc); m.send.gain.setTargetAtTime(P.sat, t, tc); m.dry.gain.setTargetAtTime(1 - SAT_DRY * P.sat, t, tc);
   m.fz.gain.setTargetAtTime(LAY.fz * L.fz, t, Math.max(tc, 0.25));
@@ -553,7 +592,7 @@ function completeSwitch() {
   const n = M.next; M.next = null;
   if (n.sameTrack) {
     const m = M.metal;
-    if (m) { m.tier = n.tier; m.fillFrom = Infinity; m.lv = layersFor(n.tier, E.tier > n.tier ? 1 : E.u); }
+    if (m) { m.tier = n.tier; m.fillFrom = Infinity; m.lv = activeLayers(n.tier, E.tier > n.tier ? 1 : E.u); }
     M.playTier = n.tier;
     applyMix(0.08);
     return;
@@ -581,11 +620,15 @@ function cancelSwitch() {
 // debajo para no perder la rejilla; al acabar los 4 s (ecstasy(false)) vuelve en seco con golpe de retorno.
 const EXT_SEC = 4.0;
 function extStart() {
-  if (!A.ctx || M.mode !== 'red') return;
+  if (!A.ctx || (M.mode !== 'red' && !bossPhaseNum())) return;
   if (M.ext && !M.ext.tE) return;            // ya en éxtasis
   if (M.ext && M.ext.tE) extKillNow();       // limpiar cola de uno anterior si se reengancha rápido
   cancelSwitch();
   const t = now(), m = M.metal, hasBuf = !!(m && tracks[m.key] && tracks[m.key].buf);
+  // Si el jefe está sonando, silenciar su capa debajo del modo negro y recuperarla al salir.
+  if (bossPhaseNum() && M.boss && M.boss.mute) {
+    const bm = M.boss.mute.gain; bm.cancelScheduledValues(t); bm.setValueAtTime(bm.value, t); bm.setTargetAtTime(0, t, 0.045);
+  }
   let s = null, lp = null, out = null;
   const extraSrcs = [];
   if (hasBuf) {
@@ -688,8 +731,13 @@ function extEnd(immediate = false) {
       if (M.next.chain) M.next.chain.out.gain.setValueAtTime(1, tE);
       else { m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(0, Math.max(t, tE - 0.003)); m.out.gain.linearRampToValueAtTime(1, tE + 0.004); }
     } else { m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(0, Math.max(t, tE - 0.003)); m.out.gain.linearRampToValueAtTime(1, tE + 0.004); applyMix(0.05, tE); }
-  } else if (M.beds.fallback) {
+  } else if (M.beds.fallback && !bossPhaseNum()) {
     M.beds.fallback.out.gain.setTargetAtTime(0.12, tE, 0.03);
+  }
+  // Al salir de éxtasis en Cocito (o combate con el jefe), devolver el tema del jefe en fase con el retorno al rojo.
+  if (bossPhaseNum() && M.boss && M.boss.mute) {
+    const bm = M.boss.mute.gain; bm.cancelScheduledValues(t); bm.setValueAtTime(0, Math.max(t, tE - 0.003)); bm.linearRampToValueAtTime(1, tE + 0.025);
+    M.bossBeatAt = Math.max(M.bossBeatAt, tE - 0.002);
   }
   M.extEndAt = tE;
 }
@@ -737,39 +785,144 @@ function freezeReset() {
   const t = now(); A.nodes.frz.frequency.cancelScheduledValues(t); A.nodes.frz.frequency.setValueAtTime(20000, t); A.nodes.pre.gain.cancelScheduledValues(t); A.nodes.pre.gain.setValueAtTime(1, t);
 }
 
-// ── Salas (4.14): un lecho ligero por sala, en azul tal cual y en rojo su versión de delirio ──
-// Cada lecho es un fondo continuo (pocos nodos) más sucesos programados en el reloj de audio desde update().
+// ── Salas y los 9 Círculos del Infierno (4.15): atmósfera diferenciada en azul y en rojo ──
+// Cada lecho es un fondo continuo ligero (pocos nodos, sin frecuencias negativas ni NaN) más sucesos puntuales.
 function roomBed(id, red) {
+  const canon = resolveRoom(id);
   const t = now(), out = bedOut('ambiente'), srcs = [], nodes = [out];
-  const noise = (type, filt, g) => { const s = noiseSrc(type, t); let n = s; for (const [ty, f, q] of filt) { const b = filter(ty, f, q, t); n.connect(b); n = b; } const gg = gain(g); n.connect(gg); gg.connect(out); srcs.push(s); return gg; };
-  const tone = (type, fs, filt, g, shape) => { const sum = gain(g); const os = oscs(type, fs, sum, t); srcs.push(...os); let n = sum; if (shape) { const w = A.ctx.createWaveShaper(); w.curve = A.curves[shape]; n.connect(w); n = w; } const bfs = []; for (const [ty, f, q] of filt || []) { const b = filter(ty, f, q, t); n.connect(b); n = b; bfs.push(b); } n.connect(out); return { sum, os, fs: bfs }; };
-  const babble = (centres, g, rate) => centres.forEach((f, i) => { const gg = noise('R', [['bp', f, 2.2]], g); const l = lfoTo('sine', rate * (0.8 + 0.13 * i), g * 0.8, gg.gain); srcs.push(l); });
-  if (id === 'oficinas') {
-    if (!red) { tone('sine', [100, 200], [], 0.18); noise('R', [['lp', 500]], 0.5); }
-    else { const d = tone('sawtooth', [50, 75.3, 100.6], [['lp', 700]], 0.22, 'sucia'); srcs.push(lfoTo('sine', 0.3, 0.1, d.sum.gain)); noise('M', [['lp', 220]], 0.6); }
-  } else if (id === 'congreso') {
-    if (!red) babble([320, 520, 840, 1250], 0.22, 4.2);
-    else { babble([170, 260, 400], 0.24, 1.7); const ch = tone('sawtooth', [110, 164.8], [['bp', 520, 5], ['lp', 1500]], 0.1); srcs.push(lfoTo('sine', 0.25, 0.05, ch.sum.gain)); }
-  } else if (id === 'banco') {
-    if (!red) { babble([380, 700], 0.14, 3.6); tone('sine', [120], [], 0.06); }
-    else { babble([200, 330], 0.18, 1.2); const gr = tone('sawtooth', [82, 87], [['bp', 400, 3]], 0.08, 'sucia'); if (gr.fs[0]) srcs.push(lfoTo('sine', 0.4, 180, gr.fs[0].frequency)); }
-  } else if (id === 'plato') {
-    if (!red) { babble([600, 1000, 1600], 0.12, 5); tone('sine', [60, 120], [], 0.08); }
-    else { babble([300, 500], 0.15, 2.2); tone('sawtooth', [45, 47.5], [['lp', 260]], 0.18, 'sucia'); }
+  const noise = (type, filt, g) => {
+    const s = noiseSrc(type, t); let n = s; const bfs = [];
+    for (const [ty, f, q] of filt) { const b = filter(ty, f, q, t); n.connect(b); n = b; bfs.push(b); }
+    const gg = gain(g); n.connect(gg); gg.connect(out); srcs.push(s);
+    return { g: gg, fs: bfs };
+  };
+  const tone = (type, fs, filt, g, shape) => {
+    const sum = gain(g); const os = oscs(type, fs, sum, t); srcs.push(...os);
+    let n = sum; if (shape) { const w = A.ctx.createWaveShaper(); w.curve = A.curves[shape]; n.connect(w); n = w; }
+    const bfs = []; for (const [ty, f, q] of filt || []) { const b = filter(ty, f, q, t); n.connect(b); n = b; bfs.push(b); }
+    n.connect(out); return { sum, os, fs: bfs };
+  };
+  const mod = (type, hz, depth, param) => { const l = lfoTo(type, hz, depth, param); srcs.push(l); return l; };
+
+  if (canon === 'calle') {
+    // Vestíbulo / callejón base
+    if (!red) { noise('R', [['lp', 420]], 0.42); tone('sine', [65.4], [], 0.09); }
+    else { noise('M', [['lp', 240]], 0.52); const d = tone('sawtooth', [55, 82.41], [['lp', 340]], 0.14, 'suave'); mod('sine', 0.25, 0.05, d.sum.gain); }
+  } else if (canon === 'limbo') {
+    // I · Limbo: susurro / dron espectral hueco
+    if (!red) {
+      const w = noise('R', [['bp', 620, 4.5]], 0.36); mod('sine', 0.22, 180, w.fs[0].frequency);
+      tone('sine', [110, 164.81, 220], [], 0.09);
+    } else {
+      const d = tone('sawtooth', [55, 82.41, 110.6], [['bp', 380, 3.5], ['lp', 720]], 0.22, 'sucia'); mod('sine', 0.28, 0.08, d.sum.gain);
+      const w = noise('R', [['bp', 920, 5]], 0.28); mod('sine', 0.35, 240, w.fs[0].frequency);
+    }
+  } else if (canon === 'lujuria') {
+    // II · Lujuria: viento arremolinado con filtro resonante barrido
+    if (!red) {
+      const w1 = noise('R', [['bp', 520, 4.2]], 0.38); mod('sine', 0.32, 260, w1.fs[0].frequency);
+      const w2 = noise('B', [['bp', 1400, 3]], 0.18); mod('sine', 0.48, 520, w2.fs[0].frequency);
+    } else {
+      const w1 = noise('R', [['bp', 680, 5.5]], 0.42); mod('sine', 0.55, 400, w1.fs[0].frequency);
+      const w2 = noise('B', [['bp', 1850, 4.5]], 0.22); mod('sine', 0.72, 750, w2.fs[0].frequency);
+      tone('sawtooth', [65.41, 69.3], [['lp', 260]], 0.13, 'sucia');
+    }
+  } else if (canon === 'gula') {
+    // III · Gula: llovizna / ruido frío denso y grave
+    if (!red) {
+      noise('B', [['hp', 1400], ['lp', 5200]], 0.24);
+      const r = noise('R', [['lp', 380]], 0.45); mod('sine', 0.4, 0.15, r.g.gain);
+    } else {
+      noise('B', [['bp', 2200, 1.2]], 0.28);
+      noise('M', [['lp', 210]], 0.58);
+      const b = noise('R', [['bp', 460, 2.4]], 0.34); mod('sine', 3.2, 160, b.fs[0].frequency);
+    }
+  } else if (canon === 'avaricia') {
+    // IV · Avaricia: resonancia metálica / tintineo oscuro
+    if (!red) {
+      const m = tone('sine', [246.94, 370, 587.33], [], 0.12); mod('sine', 0.35, 0.05, m.sum.gain);
+      noise('B', [['bp', 3200, 10]], 0.18);
+    } else {
+      const d = tone('sawtooth', [92.5, 138.59], [['bp', 480, 5]], 0.14, 'sucia'); mod('sine', 0.45, 160, d.fs[0].frequency);
+      const m = tone('sine', [415.3, 622.25, 1147], [], 0.09); mod('sine', 0.6, 0.04, m.sum.gain);
+      noise('B', [['bp', 2800, 9]], 0.2);
+    }
+  } else if (canon === 'ira') {
+    // V · Ira: hervor turbio y pulso rítmico contenido
+    if (!red) {
+      noise('M', [['lp', 260]], 0.48);
+      const b = noise('R', [['bp', 420, 3.2]], 0.32); mod('sine', 2.4, 140, b.fs[0].frequency);
+    } else {
+      noise('M', [['lp', 240]], 0.52);
+      const b = noise('R', [['bp', 520, 3.8]], 0.34); mod('sine', 3.6, 220, b.fs[0].frequency);
+      const p = tone('sawtooth', [55, 82.41], [['lp', 260]], 0.2, 'sucia'); mod('triangle', 2.6, 0.11, p.sum.gain);
+    }
+  } else if (canon === 'herejia') {
+    // VI · Herejía: crepitar grave y armónicos ardientes
+    if (!red) {
+      noise('M', [['lp', 220]], 0.46);
+      const cr = noise('B', [['bp', 2600, 2.5]], 0.16); mod('sawtooth', 11, 0.11, cr.g.gain);
+    } else {
+      noise('M', [['lp', 280]], 0.54);
+      const cr = noise('B', [['hp', 2400], ['bp', 3800, 2.2]], 0.2); mod('sawtooth', 14, 0.14, cr.g.gain);
+      const h = tone('sawtooth', [110, 164.81, 233.08], [['bp', 900, 3]], 0.14, 'sucia'); mod('sine', 0.4, 240, h.fs[0].frequency);
+    }
+  } else if (canon === 'violencia') {
+    // VII · Violencia: latido pesado / subgrave sanguinolento
+    if (!red) {
+      const p = tone('sine', [48, 96], [['lp', 180]], 0.28); mod('sine', 1.15, 0.18, p.sum.gain);
+      noise('M', [['lp', 160]], 0.42);
+    } else {
+      const p = tone('sine', [41.2, 82.41], [['lp', 170]], 0.32, 'suave'); mod('sine', 1.45, 0.22, p.sum.gain);
+      tone('sawtooth', [41.2], [['lp', 150]], 0.16, 'suave');
+      const bl = noise('R', [['bp', 340, 2.6]], 0.3); mod('sine', 1.9, 100, bl.fs[0].frequency);
+    }
+  } else if (canon === 'fraude') {
+    // VIII · Fraude: disonancia de tritono y zumbido tenso
+    if (!red) {
+      const tr = tone('sine', [110, 155.56], [], 0.14); mod('sine', 0.45, 0.05, tr.sum.gain);
+      const m = noise('R', [['bp', 680, 3]], 0.18); mod('sine', 2.8, 0.08, m.g.gain);
+    } else {
+      const tr = tone('sawtooth', [82.41, 116.54, 164.81, 233.08], [['bp', 740, 3.5]], 0.13, 'sucia'); mod('sine', 0.5, 190, tr.fs[0].frequency);
+      tone('square', [116.54], [['bp', 1600, 6]], 0.05);
+    }
+  } else if (canon === 'cocito') {
+    // IX · Cocito: viento helado cristalino y subgrave abisal
+    if (!red) {
+      const ic = noise('B', [['bp', 3600, 7]], 0.2); mod('sine', 0.25, 900, ic.fs[0].frequency);
+      const sh = tone('sine', [1318.5, 1975.5], [], 0.08); mod('sine', 0.3, 0.03, sh.sum.gain);
+      tone('sine', [36.71], [], 0.16);
+    } else {
+      const ic = noise('B', [['bp', 4200, 8]], 0.22); mod('sine', 0.35, 1100, ic.fs[0].frequency);
+      const hw = noise('R', [['bp', 1100, 5]], 0.22); mod('sine', 0.42, 340, hw.fs[0].frequency);
+      tone('sawtooth', [36.71, 41.2], [['lp', 130]], 0.22, 'suave');
+      tone('sine', [1318.5, 1864.66], [], 0.055);
+    }
   } else return null;
-  return { out, stop: stopper(srcs, nodes), id, red };
+  return { out, stop: stopper(srcs, nodes), id: canon, red };
 }
-const ROOM_LEVEL = { oficinas: 0.05, congreso: 0.05, banco: 0.045, plato: 0.05 };
-// Sucesos de sala (teléfonos, campana, timbre de turno, aplausos); cada uno en su versión azul o roja (sfx.js).
-const ROOM_EVENTS = { oficinas: [['sala_telefono', 4, 9], ['sala_teclado', 3, 6], ['sala_fotocopia', 11, 17]], congreso: [['sala_campana', 9, 18], ['sala_rumor', 6, 11]],
-  banco: [['sala_turno', 6, 9], ['sala_monedas', 5, 10]], plato: [['sala_aplausos', 8, 14], ['sala_cartel', 30, 40]] };
+const ROOM_LEVEL = {
+  calle: 0.035, limbo: 0.05, lujuria: 0.055, gula: 0.055, avaricia: 0.05,
+  ira: 0.055, herejia: 0.055, violencia: 0.055, fraude: 0.052, cocito: 0.058,
+};
+// Sucesos ambientales sutiles de sala (sin disparar fenómenos jugables infierno_*); callan en jefe o éxtasis.
+const ROOM_EVENTS = {
+  limbo: [['sala_rumor', 7, 13], ['sala_campana', 12, 20]],
+  lujuria: [['sala_rumor', 8, 15]],
+  avaricia: [['sala_monedas', 6, 12], ['sala_turno', 10, 16]],
+  fraude: [['sala_campana', 9, 17], ['sala_rumor', 6, 11]],
+};
 function roomUpdate() {
-  const id = M.room, mode = M.mode, play = ['red', 'flight', 'lucid'].includes(mode) && id && id !== 'calle' && ROOM_LEVEL[id];
+  const id = resolveRoom(M.room), mode = M.mode;
+  const bossSilentRoom = M.boss && (M.boss.phase === 'death' || M.boss.phase === 'victory');
+  const play = !bossSilentRoom && ['red', 'flight', 'lucid'].includes(mode) && id && ROOM_LEVEL[id];
   const red = mode === 'red';
   const b = M.beds.room;
   if (!play) { if (b) killBed('room', 400); return; }
   if (b && (b.id !== id || b.red !== red)) killBed('room', 400);
-  bed('room', () => roomBed(id, red), ROOM_LEVEL[id] * (M.ext ? 0.4 : 1), 0.2);
+  const scale = (M.ext ? 0.4 : 1) * (bossPhaseNum() ? 0.35 : 1);
+  bed('room', () => roomBed(id, red), ROOM_LEVEL[id] * scale, 0.2);
+  if (M.boss || M.ext) return;
   const t = now(), ev = ROOM_EVENTS[id] || [];
   for (const [name, a, z] of ev) {
     const key = id + name; if (M.roomNext[key] == null) M.roomNext[key] = t + a * (0.3 + 0.7 * Math.random());
@@ -777,11 +930,311 @@ function roomUpdate() {
   }
 }
 
+// ── Tema del Jefe Final Lucifer y Resolución Celestial (music.boss(phase)) ──
+const BOSS_CHOIR_VOICES = {
+  1: [82.41, 123.47, 164.81, 196.00, 246.94, 329.63],   // Mi menor / frigio grave
+  2: [82.41, 116.54, 164.81, 233.08, 261.63, 349.23],   // tensión tritono + segunda menor
+  3: [82.41, 116.54, 164.81, 246.94, 329.63, 466.16],   // coro apocalíptico pleno (E + A♯)
+};
+const BOSS_ORGAN_PROG = [82.41, 82.41, 87.31, 73.42];   // E2, E2, F2 (frigio), D2
+const BOSS_BPM = { 1: 196, 2: 212, 3: 226 };
+
+function bossStop(ms = 220) {
+  const B = M.boss; if (!B) return; M.boss = null;
+  if (!A.ctx) return;
+  const t = now(), dur = Math.max(0.005, ms / 1000);
+  for (const n of B.nodes || []) {
+    if (n && n.gain) { n.gain.cancelScheduledValues(t); n.gain.setValueAtTime(n.gain.value, t); n.gain.linearRampToValueAtTime(0, t + dur); }
+  }
+  const end = t + dur + 0.03;
+  for (const s of B.srcs || []) { try { s.stop(end); } catch (e) { /* ya parado */ } }
+  const first = (B.srcs || [])[0];
+  if (first) first.onended = () => { for (const n of B.nodes || []) { try { n.disconnect(); } catch (e) { /* */ } } };
+  else for (const n of B.nodes || []) { try { n.disconnect(); } catch (e) { /* */ } }
+}
+
+function bossBattleCreate(phase) {
+  const ctx = A.ctx, t = now(), srcs = [], nodes = [];
+  const sum = gain(1), sh = ctx.createWaveShaper(), lp = filter('lp', 14000, 0.7, t);
+  sh.curve = A.curves.suave;
+  const mute = gain(M.ext && !M.ext.tE ? 0 : 1);
+  const out = gain(0, A.nodes.mus);
+  sum.connect(sh); sh.connect(lp); lp.connect(mute); mute.connect(out);
+  nodes.push(out);
+
+  // 1. Órgano grave infernal en Mi frigio/menor (subpedal + cuerpo + lengüeta aguda)
+  const orgSubG = gain(0.24), orgBodyG = gain(0.16), orgReedG = gain(0.06);
+  const orgF = filter('lp', 750, 0.9, t), orgPulse = gain(1), orgG = gain(0.42);
+  const orgSub = [ctx.createOscillator(), ctx.createOscillator()];
+  orgSub[0].type = 'sine'; orgSub[0].frequency.value = 41.2;
+  orgSub[1].type = 'triangle'; orgSub[1].frequency.value = 82.41;
+  for (const o of orgSub) { o.connect(orgSubG); o.start(t); srcs.push(o); }
+  const orgBody = oscs('sawtooth', [82.41, 123.47, 164.81], orgBodyG, t);
+  const orgReed = oscs('sawtooth', [246.94, 329.63, 349.23], orgReedG, t);
+  orgReed[2].detune.value = -5;
+  srcs.push(...orgBody, ...orgReed);
+  orgSubG.connect(orgF); orgBodyG.connect(orgF); orgReedG.connect(orgF);
+  orgF.connect(orgPulse); orgPulse.connect(orgG); orgG.connect(sum);
+
+  // 2. Coro oscuro / apocalíptico con formantes vocales y envío a reverberación
+  const chSum = gain(0.18), chF1 = filter('bp', 430, 3.5, t), chF2 = filter('bp', 920, 5, t), chF3 = filter('bp', 2200, 6, t);
+  const chF3G = gain(0.18), chMix = gain(1), chSwell = gain(0.85), chG = gain(0.26);
+  const chVib = ctx.createOscillator(), chVibG = gain(10);
+  chVib.type = 'sine'; chVib.frequency.value = 4.8; chVib.connect(chVibG); chVib.start(t); srcs.push(chVib);
+  const chOscs = BOSS_CHOIR_VOICES[phase].map((f, i) => {
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+    o.detune.value = (i % 2 ? 1 : -1) * (4 + i);
+    chVibG.connect(o.detune); o.connect(chSum); o.start(t); srcs.push(o); return o;
+  });
+  chSum.connect(chF1); chSum.connect(chF2); chSum.connect(chF3);
+  chF1.connect(chMix); chF2.connect(chMix); chF3.connect(chF3G); chF3G.connect(chMix);
+  chMix.connect(chSwell); chSwell.connect(chG); chG.connect(sum);
+  if (!A.lowQ) { const rev = gain(0.35); chG.connect(rev); rev.connect(A.nodes.rev); nodes.push(rev); }
+
+  // 3. Capas rítmicas y acentos del jefe (nodos permanentes automatizados a compás)
+  const kO = ctx.createOscillator(), kE = gain(0); kO.frequency.value = 50; kO.connect(kE); kE.connect(sum); kO.start(t); srcs.push(kO);
+  const kN = noiseSrc('B', t), kF = filter('hp', 2600, 0.7, t), kNE = gain(0); kN.connect(kF); kF.connect(kNE); kNE.connect(sum); srcs.push(kN);
+  const sO = ctx.createOscillator(), sE = gain(0), sSh = ctx.createWaveShaper(); sO.frequency.value = 40; sSh.curve = A.curves.suave; sO.connect(sE); sE.connect(sSh); sSh.connect(sum); sO.start(t); srcs.push(sO);
+  const cO1 = ctx.createOscillator(), cO2 = ctx.createOscillator(), cMix = gain(0.5), cSh = ctx.createWaveShaper(), cF = filter('lp', 420, 1.9, t), cE = gain(0);
+  cO1.type = 'sawtooth'; cO2.type = 'sawtooth'; cO1.frequency.value = 82.41; cO2.frequency.value = 123.47; cSh.curve = A.curves.rota;
+  cO1.connect(cMix); cO2.connect(cMix); cMix.connect(cSh); cSh.connect(cF); cF.connect(cE); cE.connect(sum); cO1.start(t); cO2.start(t); srcs.push(cO1, cO2);
+  const cyN = noiseSrc('B', t), cyO1 = ctx.createOscillator(), cyO2 = ctx.createOscillator();
+  cyO1.type = 'square'; cyO2.type = 'square'; cyO1.frequency.value = 587; cyO2.frequency.value = 841;
+  const cyNF = filter('bp', 5600, 1.6, t), cyOH = filter('hp', 2900, 0.7, t), cyOG = gain(0.25), cyE = gain(0);
+  cyN.connect(cyNF); cyNF.connect(cyE); cyO1.connect(cyOH); cyO2.connect(cyOH); cyOH.connect(cyOG); cyOG.connect(cyE); cyE.connect(sum);
+  cyO1.start(t); cyO2.start(t); srcs.push(cyN, cyO1, cyO2);
+  const shO1 = ctx.createOscillator(), shO2 = ctx.createOscillator(), shMix = gain(0.45), shW = ctx.createWaveShaper(), shF = filter('bp', 1500, 2.4, t), shE = gain(0);
+  shO1.type = 'sawtooth'; shO2.type = 'sawtooth'; shO1.frequency.value = 329.63; shO2.frequency.value = 466.16; shO2.detune.value = 7; shW.curve = A.curves.sucia;
+  shO1.connect(shMix); shO2.connect(shMix); shMix.connect(shW); shW.connect(shF); shF.connect(shE); shE.connect(sum); shO1.start(t); shO2.start(t); srcs.push(shO1, shO2);
+  // Acento coral/tritono agresivo para fases 2 y 3
+  const acO1 = ctx.createOscillator(), acO2 = ctx.createOscillator(), acMix = gain(0.45), acW = ctx.createWaveShaper(), acF = filter('bp', 1100, 2.4, t), acE = gain(0);
+  acO1.type = 'sawtooth'; acO2.type = 'sawtooth'; acO1.frequency.value = 164.81; acO2.frequency.value = 233.08; acW.curve = A.curves.sucia;
+  acO1.connect(acMix); acO2.connect(acMix); acMix.connect(acW); acW.connect(acF); acF.connect(acE); acE.connect(sum); acO1.start(t); acO2.start(t); srcs.push(acO1, acO2);
+
+  const B = {
+    phase, t0: t, P: 60 / BOSS_BPM[phase], srcs, nodes, mute, out,
+    orgSub, orgBody, orgReed, orgReedG, orgF, orgPulse, orgG,
+    chOscs, chF3G, chSwell, chG, chVibG,
+    kO, kE, kNE, sO, sE, cO1, cO2, cF, cE, cyE, shE, acO1, acO2, acE,
+  };
+  bossBattleUpdate(B, phase, true);
+  out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(phase === 3 ? 0.36 : phase === 2 ? 0.33 : 0.30, t + 0.35);
+  M.bossBeatAt = t - 0.002;
+  return B;
+}
+
+function bossBattleUpdate(B, phase, immediate = false) {
+  const t = now(), tc = immediate ? 0.005 : 0.22;
+  B.phase = phase; B.P = 60 / BOSS_BPM[phase];
+  const S = (p, v) => (immediate ? p.setValueAtTime(v, t) : p.setTargetAtTime(v, t, tc));
+  S(B.orgF.frequency, phase === 3 ? 1950 : phase === 2 ? 1280 : 750);
+  S(B.orgReedG.gain, phase === 3 ? 0.14 : phase === 2 ? 0.10 : 0.055);
+  S(B.orgG.gain, phase === 3 ? 0.48 : phase === 2 ? 0.44 : 0.40);
+  S(B.chF3G.gain, phase === 3 ? 0.52 : phase === 2 ? 0.34 : 0.16);
+  S(B.chG.gain, phase === 3 ? 0.34 : phase === 2 ? 0.28 : 0.22);
+  S(B.chVibG.gain, phase === 3 ? 20 : phase === 2 ? 15 : 10);
+  const vs = BOSS_CHOIR_VOICES[phase] || BOSS_CHOIR_VOICES[1];
+  B.chOscs.forEach((o, i) => S(o.frequency, vs[i]));
+  S(B.orgReed[2].frequency, phase >= 2 ? 466.16 : 349.23);
+  if (!immediate) S(B.out.gain, phase === 3 ? 0.36 : phase === 2 ? 0.33 : 0.30);
+}
+
+function bossBeat(B, k, bt, P, hasMetal) {
+  const inBar = k % 4, bar = Math.floor(k / 4), ph = B.phase;
+  // Progresión del órgano en Mi frigio (cada compás)
+  if (inBar === 0) {
+    const root = BOSS_ORGAN_PROG[bar % 4];
+    B.orgSub[0].frequency.setTargetAtTime(root * 0.5, bt, 0.015);
+    B.orgSub[1].frequency.setTargetAtTime(root, bt, 0.015);
+    B.orgBody[0].frequency.setTargetAtTime(root, bt, 0.015);
+    B.orgBody[1].frequency.setTargetAtTime(ph >= 2 && bar % 4 === 2 ? root * 1.414 : root * 1.5, bt, 0.015);
+    B.orgBody[2].frequency.setTargetAtTime(root * 2, bt, 0.015);
+    // Respiración del coro y acento del órgano en el pulso 1
+    B.orgPulse.gain.setTargetAtTime(1.18, bt, 0.012); B.orgPulse.gain.setTargetAtTime(0.82, bt + P * 0.65, P * 0.45);
+    B.chSwell.gain.setTargetAtTime(1.12, bt, P * 0.35); B.chSwell.gain.setTargetAtTime(0.76, bt + P * 1.8, P * 0.7);
+  }
+  // Acentos coral/tritono más agresivos en Fases 2 y 3
+  if (ph >= 2 && (inBar === 0 || (ph === 3 && inBar === 2) || (inBar === 3 && bar % 2 === 1))) {
+    const tri = ph === 3 || (inBar === 3 && bar % 2 === 1);
+    B.acO1.frequency.setValueAtTime(tri ? 164.81 : 174.61, bt);
+    B.acO2.frequency.setValueAtTime(tri ? 233.08 : 246.94, bt);
+    B.acE.gain.setTargetAtTime(ph === 3 ? 0.22 : 0.16, bt, 0.004);
+    B.acE.gain.setTargetAtTime(0, bt + P * 0.28, P * 0.18);
+  }
+  // Si ya hay cadena de metal CC0 activa, sus capas hacen sub/dk/chug/cym/shriek; aquí solo añadimos refuerzo sutil de fase 3.
+  // Si NO hay pista CC0 (respaldo u OfflineAudioContext), el sintetizador del jefe toca toda la sección rítmica épica.
+  const full = !hasMetal;
+  const scale = full ? 1 : 0.42;
+  if (full && (inBar === 0 || inBar === 2)) subHit(B, bt, 0.34);
+  if (full) {
+    const roll = ph >= 2 || inBar === 3;
+    if (roll) for (let j = 0; j < 4; j++) kickHit(B, bt + j * P / 4, (ph === 3 ? 0.2 : 0.17) * (j === 0 ? 1 : 0.84));
+    else if (inBar === 0 || inBar === 2) kickHit(B, bt, 0.22);
+    const phryg = inBar === 3 && bar % 2 === 1;
+    const f1 = phryg ? 87.31 : 82.41, f2 = phryg ? (ph >= 2 ? 116.54 : 130.81) : 123.47;
+    if (ph === 1 && (inBar === 0 || inBar === 2)) { chugHit(B, bt, 0.18, f1, f2, 0.055); chugHit(B, bt + P / 2, 0.14, f1, f2, 0.045); }
+    else if (ph >= 2) { chugHit(B, bt, ph === 3 ? 0.2 : 0.17, f1, f2, 0.044); chugHit(B, bt + P / 2, ph === 3 ? 0.17 : 0.14, f1, f2, 0.038); }
+  }
+  if ((ph >= 2 && (inBar === 0 || inBar === 2)) || ph === 3) cymHit(B, bt, (ph === 3 ? 0.095 : 0.07) * scale, inBar === 0 ? 0.06 : 0.035);
+  if (ph === 3 && inBar === 0 && bar % 2 === 0) shriekSwell(B, bt, 0.08 * scale, P);
+}
+
+function bossDeath() {
+  const ctx = A.ctx, t = now(), dur = 3.2;
+  extKillNow(); cancelSwitch(); freezeReset();
+  bossStop(120);
+  killBeds(['choir', 'siren', 'slaughter', 'room', 'lowring', 'fallback'], 80);
+  if (M.metal) {
+    const m = M.metal; M.metal = null;
+    m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(m.out.gain.value, t); m.out.gain.linearRampToValueAtTime(0, t + 0.95);
+    tapeStop(m, t, 0.24, t + 0.95, m.lp.frequency.value);
+  }
+  resetDucks(t);
+  const mg = A.nodes.mus.gain; mg.cancelScheduledValues(t); mg.setTargetAtTime(1.0, t, 0.08);
+  const am = A.nodes.ambiente.gain; am.cancelScheduledValues(t); am.setTargetAtTime(0.7, t, 0.08);
+
+  const srcs = [], nodes = [];
+  const out = gain(1, A.nodes.mus);
+  const sh = ctx.createWaveShaper(); sh.curve = A.curves.suave; sh.connect(out);
+  nodes.push(out);
+  let rev = null;
+  if (!A.lowQ) { rev = gain(0.5); sh.connect(rev); rev.connect(A.nodes.rev); nodes.push(rev); }
+
+  // 1. Subgrave descendente durante 3,2 s (96 → 22 Hz)
+  const sub = ctx.createOscillator(), subG = gain(0);
+  sub.type = 'sine'; sub.frequency.setValueAtTime(96, t); sub.frequency.exponentialRampToValueAtTime(22, t + dur - 0.05);
+  subG.gain.setValueAtTime(0, t); subG.gain.linearRampToValueAtTime(0.46, t + 0.015);
+  subG.gain.setValueAtTime(0.46, t + 0.45); subG.gain.exponentialRampToValueAtTime(0.001, t + dur - 0.04); subG.gain.linearRampToValueAtTime(0, t + dur);
+  sub.connect(subG); subG.connect(sh); sub.start(t); sub.stop(t + dur + 0.05); srcs.push(sub);
+
+  // 2. Gong / campana profunda infernal (parciales inarmónicos sobre Mi1/Mi2, cola de 3,2 s)
+  const gongPartials = [[61.7, 0.14], [82.41, 0.16], [116.54, 0.11], [166.2, 0.09], [228.5, 0.06], [341, 0.04], [488, 0.025]];
+  for (const [f, p] of gongPartials) {
+    const o = ctx.createOscillator(), g = gain(0);
+    o.type = 'sine'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.92, t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(p, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur - 0.04); g.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(g); g.connect(sh); o.start(t); o.stop(t + dur + 0.05); srcs.push(o);
+  }
+  const gongN = noiseSrc('R', t), gongF = filter('bp', [1400, 240, 1400], 1.3, t), gongNG = gain(0);
+  gongNG.gain.setValueAtTime(0, t); gongNG.gain.linearRampToValueAtTime(0.24, t + 0.01);
+  gongNG.gain.exponentialRampToValueAtTime(0.001, t + 2.6); gongNG.gain.linearRampToValueAtTime(0, t + dur);
+  gongN.connect(gongF); gongF.connect(gongNG); gongNG.connect(sh); gongN.stop(t + dur + 0.05); srcs.push(gongN);
+
+  // 3. Estallidos de hielo cristalino y cola reverberante en cascada
+  const iceTimes = [0.08, 0.55, 1.15, 1.85];
+  iceTimes.forEach((dt, idx) => {
+    const at = t + dt, len = Math.min(1.1, dur - dt - 0.05);
+    if (len <= 0.05) return;
+    const n = noiseSrc('B', at), f = filter('bp', 3600 + idx * 650, 5, at), ng = gain(0);
+    ng.gain.setValueAtTime(0, at); ng.gain.linearRampToValueAtTime(0.18 * (1 - 0.14 * idx), at + 0.004);
+    ng.gain.exponentialRampToValueAtTime(0.001, at + Math.min(0.45, len)); ng.gain.linearRampToValueAtTime(0, at + len);
+    n.connect(f); f.connect(ng); ng.connect(sh); n.stop(at + len + 0.04); srcs.push(n);
+    const p1 = ctx.createOscillator(), pg = gain(0);
+    p1.type = 'sine'; p1.frequency.setValueAtTime(2400 + idx * 780, at); p1.frequency.exponentialRampToValueAtTime(1600 + idx * 420, at + len);
+    pg.gain.setValueAtTime(0, at); pg.gain.linearRampToValueAtTime(0.055 * (1 - 0.12 * idx), at + 0.003);
+    pg.gain.exponentialRampToValueAtTime(0.0008, at + len); pg.gain.linearRampToValueAtTime(0, at + len + 0.02);
+    p1.connect(pg); pg.connect(sh); p1.start(at); p1.stop(at + len + 0.04); srcs.push(p1);
+  });
+
+  sub.onended = () => { for (const n of nodes) { try { n.disconnect(); } catch (e) { /* */ } } };
+  M.boss = { phase: 'death', t0: t, endAt: t + dur, srcs, nodes };
+}
+
+function bossVictory() {
+  const ctx = A.ctx, t = now();
+  extKillNow(); cancelSwitch(); freezeReset();
+  bossStop(M.boss && M.boss.phase === 'death' ? 350 : 250);
+  stopNoc(250);
+  if (M.metal) {
+    const m = M.metal; M.metal = null;
+    m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(m.out.gain.value, t); m.out.gain.linearRampToValueAtTime(0, t + 0.35);
+    stopChain(m, t + 0.38);
+  }
+  killBeds(['choir', 'siren', 'slaughter', 'tank', 'room', 'lowring', 'fallback'], 350);
+  resetDucks(t);
+  const mg = A.nodes.mus.gain; mg.cancelScheduledValues(t); mg.setTargetAtTime(1.0, t, 0.18);
+  const am = A.nodes.ambiente.gain; am.cancelScheduledValues(t); am.setTargetAtTime(0.7, t, 0.18);
+
+  const srcs = [], nodes = [];
+  const out = gain(0, A.nodes.mus);
+  nodes.push(out);
+
+  // Coro luminoso en Mi mayor abierto (E major add9: resolución celestial del Mi frigio/menor del Infierno)
+  const chSum = gain(0.14), chLp = filter('lp', 2800, 0.7, t);
+  const f1 = filter('bp', 480, 2.6, t), f2 = filter('bp', 1250, 3.6, t), f3 = filter('bp', 2600, 4.5, t);
+  const f3g = gain(0.32), chMix = gain(1), chSh = ctx.createWaveShaper(), chBreath = gain(0.88), chOut = gain(0.36);
+  chSh.curve = A.curves.suave;
+  const vib = ctx.createOscillator(), vibG = gain(7);
+  vib.type = 'sine'; vib.frequency.value = 4.9; vib.connect(vibG); vib.start(t); srcs.push(vib);
+  const breath = ctx.createOscillator(), breathG = gain(0.1);
+  breath.type = 'sine'; breath.frequency.value = 0.14; breath.connect(breathG); breathG.connect(chBreath.gain); breath.start(t); srcs.push(breath);
+
+  const voices = [
+    ['triangle', 82.41, 0], ['triangle', 123.47, -4], ['sawtooth', 164.81, 4],
+    ['sawtooth', 207.65, -5], ['sawtooth', 246.94, 5],
+    ['sawtooth', 329.63, -4], ['triangle', 369.99, 3], ['sawtooth', 415.30, 5],
+  ];
+  for (const [ty, f, det] of voices) {
+    const o = ctx.createOscillator(); o.type = ty; o.frequency.value = f; o.detune.value = det;
+    vibG.connect(o.detune); o.connect(chSum); o.start(t); srcs.push(o);
+  }
+  chSum.connect(chLp); chLp.connect(f1); chLp.connect(f2); chLp.connect(f3);
+  f1.connect(chMix); f2.connect(chMix); f3.connect(f3g); f3g.connect(chMix);
+  chMix.connect(chSh); chSh.connect(chBreath); chBreath.connect(chOut); chOut.connect(out);
+
+  // Calma estelar: armónicos cristalinos respirando con LFOs lentos + brisa nocturna suave
+  const stars = [[659.25, 0.19, 0.022], [987.77, 0.27, 0.018], [1661.22, 0.37, 0.014], [1975.53, 0.43, 0.011]];
+  for (const [f, hz, base] of stars) {
+    const o = ctx.createOscillator(), g = gain(base), l = ctx.createOscillator(), lg = gain(base * 0.7);
+    o.type = 'sine'; o.frequency.value = f; l.type = 'sine'; l.frequency.value = hz;
+    l.connect(lg); lg.connect(g.gain); o.connect(g); g.connect(out);
+    o.start(t); l.start(t); srcs.push(o, l);
+  }
+  const air = noiseSrc('R', t), airLp = filter('lp', 480, 0.7, t), airHp = filter('hp', 140, 0.7, t), airG = gain(0.022);
+  air.connect(airLp); airLp.connect(airHp); airHp.connect(airG); airG.connect(out); srcs.push(air);
+
+  if (!A.lowQ) { const rev = gain(0.55); out.connect(rev); rev.connect(A.nodes.rev); nodes.push(rev); }
+  out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(0.85, t + 1.3);
+  M.boss = { phase: 'victory', t0: t, srcs, nodes };
+}
+
+export function boss(phase) {
+  if (phase === false || phase == null || phase === 0) {
+    bossStop(240);
+    if (A.ctx && M.mode === 'red' && M.metal && !M.ext && !M.frz) applyMix(0.4);
+    return;
+  }
+  if (!A.ctx || !A.on) return;
+  if (phase === 'death') {
+    if (M.boss && M.boss.phase === 'death') return;
+    bossDeath();
+    return;
+  }
+  if (phase === 'victory') {
+    if (M.boss && M.boss.phase === 'victory') return;
+    bossVictory();
+    return;
+  }
+  const p = phase === 1 || phase === 2 || phase === 3 ? phase : 1;
+  if (M.beds.fallback) killBed('fallback', 80);
+  if (M.boss && typeof M.boss.phase === 'number') {
+    if (M.boss.phase === p) return;
+    bossBattleUpdate(M.boss, p, false);
+  } else {
+    bossStop(120);
+    M.boss = bossBattleCreate(p);
+  }
+  if (M.inRun) escUpdate(0);
+  if (M.mode === 'red' && M.metal && !M.ext && !M.frz) applyMix(0.35);
+  policy();
+}
+
 // ── API por estado ──
 let curLevel = -1, pendingNoc = false;
 function stopAll(rampMs = 1) {
   if (!A.ctx) return;
-  cancelSwitch(); extKillNow(); freezeReset();
+  cancelSwitch(); extKillNow(); freezeReset(); bossStop(rampMs);
   killAll(rampMs); killBeds(ALL_BEDS(), rampMs);
   if (M.metal) { const m = M.metal; M.metal = null; const t = now(); m.out.gain.cancelScheduledValues(t); m.out.gain.setValueAtTime(m.out.gain.value, t); m.out.gain.linearRampToValueAtTime(0, t + rampMs / 1000); stopChain(m, t + rampMs / 1000 + 0.01); }
   stopNoc(rampMs); M.fallbackOn = false; M.nocWait = 0; M.slamHold = 0; resetKills();
@@ -812,15 +1265,18 @@ A.hooks.extasis = on => (on ? extStart() : extEnd());
 A.hooks.ecstasy = A.hooks.extasis;
 A.hooks.extKill = (n, x) => extKill(n, x);
 A.hooks.bestial = (kind, phase) => music.bestial(kind, phase);
-A.hooks.room = (id, phase) => (phase === 'barrido' ? music.roomSweep() : music.room(id));
-A.hooks.mixInfo = () => ({ tier: M.playTier, earned: E.tier, u: E.u, mode: M.mode, ext: !!M.ext });
-A.diagExtra = () => { const m = memory(); return `música ${M.mode} T${M.playTier}/${E.tier}(${TIERS[M.playTier]?.name || ''}) u${E.u.toFixed(2)} pts ${E.pts.toFixed(0)}${M.ext ? ' NEGRO' : ''} · descodificado ${m.decodedMB} MB [${Object.keys(m.byTrack).join(' ')}]`; };
+A.hooks.room = (id, phase, info) => (phase === 'barrido' ? music.roomSweep() : music.setRoom(id, info));
+A.hooks.boss = phase => boss(phase);
+A.hooks.mixInfo = () => ({ tier: M.playTier, earned: E.tier, u: E.u, mode: M.mode, ext: !!M.ext, room: M.room, circle: M.circle, boss: M.boss ? M.boss.phase : null });
+A.diagExtra = () => { const m = memory(); return `música ${M.mode} C${M.circle}(${M.room}) T${M.playTier}/${E.tier}(${TIERS[M.playTier]?.name || ''}) u${E.u.toFixed(2)} pts ${E.pts.toFixed(0)}${M.ext ? ' NEGRO' : ''}${M.boss ? ' BOSS:' + M.boss.phase : ''} · descodificado ${m.decodedMB} MB [${Object.keys(m.byTrack).join(' ')}]`; };
 
 export const music = {
   preload,
+  boss,
   title() {
-    M.mode = 'title'; A.hush = false; M.inRun = false;
+    M.mode = 'title'; A.hush = false; M.inRun = false; M.room = 'calle'; M.circle = 0;
     if (!A.ctx) return;
+    bossStop(240);
     killBeds(ALL_BEDS().filter(n => n !== 'traffic' && n !== 'real'), 30);
     killBed('traffic', 600); killBed('real', 600);
     const t = now(), mg = A.nodes.mus.gain; mg.cancelScheduledValues(t); mg.setValueAtTime(mg.value, t); mg.linearRampToValueAtTime(1, t + 0.6);
@@ -828,24 +1284,26 @@ export const music = {
     policy();
   },
   walk() {
-    M.mode = 'walk'; M.stress = 0; M.hb = 0; M.walkEv = {}; pendingNoc = false; A.hush = false; M.inRun = false; M.room = 'calle'; escReset(); M.playTier = 0;
+    M.mode = 'walk'; M.stress = 0; M.hb = 0; M.walkEv = {}; pendingNoc = false; A.hush = false; M.inRun = false; M.room = 'calle'; M.circle = 0; escReset(); M.playTier = 0;
     retryFailed();
     if (!A.ctx) return;
+    bossStop(120);
     const t = now(); resetDucks(t);
     const mg = A.nodes.mus.gain; mg.cancelScheduledValues(t); mg.setValueAtTime(1, t);
     if (M.noc && M.nocPos <= 50) clean();
     else if (tracks.noc.buf) startNoc(0, M.noc ? 250 : 30, 1, M.noc ? 250 : 5);   // fundido cruzado de 250 ms
     else { stopNoc(5); pendingNoc = true; }
-    M.nextCar = t + 1;  // el primero 1 s después de que empiece el tráfico (segundo 2)
+    M.nextCar = 3;  // un pulso después de la entrada del tráfico
     policy();
   },
-  walkUpdate(t, s) {
+  walkUpdate(seconds, s) {
     M.stress = s; if (!A.ctx || M.mode !== 'walk') return;
-    if (pendingNoc && tracks.noc.buf) { if (t < 6) { pendingNoc = false; startNoc(t, 400, 1); degrade(s, true); } else pendingNoc = false; }
+    const t = walkBeat(seconds);
+    if (pendingNoc && tracks.noc.buf) { if (t < 6) { pendingNoc = false; startNoc(seconds, 400, 1); degrade(s, true); } else pendingNoc = false; }
     if (t >= 2) { const b = bed('traffic', traffic, t >= 10 ? 0.16 : Math.min(0.08, 0.08 * (t - 2) / 1.5), t >= 10 ? 0.1 : 0.05); if (b && Math.abs((b.lpf || 0) - s) > 0.01) { b.lpf = s; b.fs[0].frequency.setTargetAtTime(450 + 950 * s * s, now(), 0.05); } }
     if (t >= 10) bed('traffic2', () => noiseBed('R', [['bp', 900, 0.8]], 'ambiente'), 0.06);
-    if (t >= 2 && now() >= M.nextCar + (t < 3 ? 1 : 0)) {
-      M.nextCar = now() + (t >= 10 ? 1.5 + Math.random() : 3 + 2 * Math.random()); const dir = Math.random() < 0.5 ? 1 : -1;
+    if (t >= M.nextCar) {
+      M.nextCar = t + (t >= 10 ? 1.5 + Math.random() : 3 + 2 * Math.random()); const dir = Math.random() < 0.5 ? 1 : -1;
       voice({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: [{ src: 'B', filt: [['bp', { pts: [[0, 500], [800, 1200], [1600, 500]] }, 1]], p: 0.05, a: 600, s: 400, d: 600 }] }, { pan: -0.6 * dir, panRamp: [-0.6 * dir, 0.6 * dir, 1600] });
     }
     const ev = [[4, () => { for (const at of [0, 150]) voice({ cat: 'presencia', prio: 11, bus: 'ambiente', layers: [{ src: 'sine', f: 880, p: 0.12, a: 1, d: 300, at, rev: 0.3 }, { src: 'sine', f: 2217, p: 0.03, a: 1, d: 120, at, rev: 0.3 }] }); }],
@@ -854,13 +1312,13 @@ export const music = {
     for (const [sec, fn] of ev) if (t >= sec && !M.walkEv[sec] && t < sec + 0.5) { M.walkEv[sec] = 1; fn(); }
     degrade(s);
   },
-  // 11,6 s del paseo: todo a 0 en 5 ms; 400 ms de silencio absoluto (tampoco pasos).
+  // 8,12 s del paseo: todo a 0 en 5 ms; 280 ms de silencio absoluto (tampoco pasos).
   walkCut() { this.cutAll(); A.hush = true; },
   skip() { this.cutAll(); },
-  retry() { this.cutAll(); retryFailed(); escReset(); M.playTier = 0; M.room = 'calle'; },
+  retry() { this.cutAll(); retryFailed(); escReset(); M.playTier = 0; M.room = 'calle'; M.circle = 0; },
   cutAll() {
     if (!A.ctx) return;
-    cancelSwitch(); extKillNow(); freezeReset();
+    cancelSwitch(); extKillNow(); freezeReset(); bossStop(5);
     if (M.noc) { M.nocCut = M.nocPos; stopNoc(5); }
     killBeds(ALL_BEDS(), 5);
     killAll(5);
@@ -918,14 +1376,21 @@ export const music = {
     // Bolsillo de 2,4 kHz en el metal: −8 dB con la misma bajada y una vuelta más lenta (130 ms), donde viven hueso y chorro.
     for (const m of [M.metal, M.next && M.next.chain]) if (m) { const g = m.pk.gain; g.cancelScheduledValues(t); g.setTargetAtTime(-8, t, 0.004); g.setTargetAtTime(0, t + 0.09, 0.13); }
   },
-  // Escalada: salas, poderes y ataques bestiales suman puntos (3.4); la sala además cambia su lecho (4.14).
-  room(id) {
+  // Escalada: salas/círculos, poderes y ataques bestiales suman puntos (3.4); el círculo fija suelo mínimo y atmósfera (4.15).
+  room(id, info) {
     if (!id) return;
-    const first = !E.rooms.has(id);
-    if (id !== M.room) { E.rooms.add(id); if (M.inRun) E.bonus += first ? ESC.room : ESC.revisit; }
-    M.room = id; M.roomNext = {};
+    const canon = resolveRoom(id);
+    const ci = info && Number.isFinite(info.circle) ? Math.max(0, Math.min(9, info.circle | 0)) : (CIRCLE_INDEX[canon] ?? 0);
+    const first = !E.rooms.has(canon);
+    if (canon !== M.room) { E.rooms.add(canon); if (M.inRun) E.bonus += first ? ESC.room : ESC.revisit; }
+    M.room = canon; M.circle = ci; M.roomNext = {};
+    if (M.inRun) {
+      escUpdate(0);
+      if (A.ctx && M.mode === 'red' && M.metal && !M.ext && !M.frz) applyMix(0.35);
+    }
+    if (A.ctx && ['red', 'flight', 'lucid'].includes(M.mode)) roomUpdate();
   },
-  setRoom(id) { this.room(id); },
+  setRoom(id, info) { this.room(id, info); },
   roomCard(on) {
     if (!A.ctx || !M.metal || M.mode !== 'red') return;
     const p = M.metal.lp.frequency, t = now();
@@ -960,7 +1425,7 @@ export const music = {
   lucid() {
     if (!A.ctx) return;
     const Z = now();
-    cancelSwitch(); freezeReset();
+    cancelSwitch(); freezeReset(); bossStop(80);
     const X = extKillNow();
     killBeds(['choir', 'slaughter', 'siren', 'lowring', 'fallback'], 30);
     killAll(30, v => v.cat === 'armas' || v.prio === 6 || v.tag === 'delirio' || v.beat || v.fill);
@@ -990,7 +1455,7 @@ export const music = {
   fall(blue) {
     if (!A.ctx) return;
     const C = now();
-    cancelSwitch(); freezeReset();
+    cancelSwitch(); freezeReset(); bossStop(60);
     const X = extKillNow();
     killAll(30, v => v.start < C - 0.02 || v.beat || v.fill);
     killBeds(ALL_BEDS(), 30);
@@ -1072,10 +1537,12 @@ export const music = {
     if (M.ext && !M.ext.tE && t - M.ext.t0 >= EXT_SEC + 0.05) extEnd();  // seguro: modo negro dura exactamente 4 s
     if (M.ext && !M.ext.tE) { const X = M.ext; X.e *= Math.exp(-dt / 0.35); X.roar.gain.setTargetAtTime(0.05 + 0.18 * X.e, t, 0.05); }
     if (M.frz && t - M.frz.t0 > 3.2) freezeEnd();                        // seguro: el tiempo no se queda parado (matanza puede durar ~2,8 s)
+    if (M.boss && M.boss.phase === 'death' && t >= M.boss.endAt + 0.15) M.boss = null;
     scheduleBeats();
     otherSteps();
     roomUpdate();
     if (M.mode !== 'red') return;
+    if (M.boss && (M.boss.phase === 'death' || M.boss.phase === 'victory')) return;
     presences(dt);
     // Subida de busca: agachado de −3 dB (el escalón lo decide escUpdate: la busca pone suelo).
     if (world.level !== curLevel) { curLevel = world.level; M.levelAt = t; duckTo(-3, 0.02, 0.6, 0.15); }
@@ -1099,8 +1566,8 @@ export const music = {
     if (world.tank && !M.beds.tank) bed('tank', diesel, 0.05, 0.3);
     bed('lowring', () => sines([5800], 'ambiente'), world.player && world.player.lowLife ? 0.02 : 0, 0.1);
   },
-  escalation: () => ({ ...E, rooms: [...E.rooms], playTier: M.playTier }),
-  memory, TIERS, ESC,
+  escalation: () => ({ ...E, rooms: [...E.rooms], playTier: M.playTier, circle: M.circle, boss: M.boss ? M.boss.phase : null }),
+  memory, TIERS, ESC, CIRCLES, ROOM_ALIAS,
   state: M, tracks,
-  reset() { escReset(); M.playTier = 0; M.inRun = false; M.room = 'calle'; M.next = null; M.ext = null; M.frz = null; },
+  reset() { bossStop(10); escReset(); M.playTier = 0; M.inRun = false; M.room = 'calle'; M.circle = 0; M.next = null; M.ext = null; M.frz = null; },
 };

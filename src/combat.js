@@ -21,6 +21,8 @@ import * as Pw from './powers.js';
 import * as L from './loot.js';
 import * as B from './bestial.js';
 import * as X from './ecstasy.js';
+import * as Boss from './boss.js';
+import * as J from './juice.js';
 import * as FX from './art/fx.js';
 import { setSoak, stageFor } from './art/cels.js';
 import { sfx, killStack } from './sfxgate.js';
@@ -28,7 +30,7 @@ import { music } from './audio/music.js';
 import { angDiff, TAU } from './util.js';
 import { A } from './audio/engine.js';
 
-export function reset() { X.reset(); H.reset(); Pw.reset(); L.reset(); B.reset(); }
+export function reset() { X.reset(); H.reset(); Pw.reset(); L.reset(); B.reset(); J.reset(); demonBossT = 0; }
 
 // Sacudida con la misma regla que game.js: sólo si supera a la que queda.
 export function shake(amp, dur) {
@@ -63,15 +65,22 @@ export function hurtEnemy(e, dmg, fx, fy, o = {}) {
 // ── Golpe automático (DESIGN «Combate»), con SIEGA (arco), LANZA (línea), CUATRO BRAZOS y FURIA (cadencia) ──
 const near = [];
 let strikeId = 1;
+let demonBossT = 0;
 export function strike() {
   const p = world.player, instant = X.S.active;
   const P = instant ? { range: ECSTASY.range, sector: TAU } : Pw.strikeParams();
   const cand = H.gather(p.x, p.y, P.range, near);
-  let best = null, bd = Infinity;
+  let best = null, bd = Infinity, bestIsBoss = false;
   for (const e of cand) {
     if (e.entering > 0) continue;
     const d = Math.hypot(e.x - p.x, e.y - p.y);
-    if (d <= P.range && (d < bd || (d === bd && e.order < best.order))) { best = e; bd = d; }
+    if (d <= P.range && (d < bd || (d === bd && e.order < best.order))) { best = e; bd = d; bestIsBoss = false; }
+  }
+  const bossUp = Boss.active() && Boss.S.alive;
+  const bossDist = bossUp ? Math.hypot(Boss.S.x - p.x, Boss.S.y - p.y) : Infinity;
+  const bossInRange = bossUp && bossDist <= P.range + Boss.S.r;
+  if (bossInRange && (!best || bossDist - Boss.S.r < bd)) {
+    best = Boss.S; bd = Math.max(0, bossDist - Boss.S.r); bestIsBoss = true;
   }
   if (!best) return false;
   const dir = Math.atan2(best.y - p.y, best.x - p.x), id = ++strikeId;
@@ -95,6 +104,22 @@ export function strike() {
     landed = true;
     if (r) killed.push({ ...r, d });
   }
+  // Lucifer: dañable por golpe normal y por Modo Demonio
+  if (bossInRange) {
+    const bossAng = Math.atan2(Boss.S.y - p.y, Boss.S.x - p.x);
+    if (instant) {
+      if (demonBossT <= 0) {
+        demonBossT = 0.10;
+        Boss.S._hit = id;
+        Boss.hurt(38, p.x, p.y, 'demon');
+        landed = true;
+      }
+    } else if (bestIsBoss || Math.abs(angDiff(bossAng, dir)) <= P.sector / 2 + Math.atan2(Boss.S.r, Math.max(bossDist, 1))) {
+      Boss.S._hit = id;
+      Boss.hurt(dmg, p.x, p.y, p.combo % 3 === 0 ? 'combo3' : 'strike');
+      landed = true;
+    }
+  }
   if (!instant && Pw.has('lanza') && Pw.pierce(dir, dmg, P.range, killed, id)) landed = true;
   if (landed && !instant) sfx(p.combo % 3 === 0 ? 'golpe_fuerte' : 'golpe', { kills: killed.length, power: Pw.tier() });
   killed.sort((a, b) => a.d - b.d || a.e.id - b.e.id);
@@ -114,7 +139,7 @@ export function strike() {
 export function kills(list, o = {}) {
   const p = world.player, from = o.from || p, stack = [];
   const instant = X.S.active;
-  let cat = 0;
+  let cat = 0, batchPts = 0, sx = 0, sy = 0;
   for (let i = 0; i < list.length; i++) {
     const k = list[i], e = k.e;
     if (e._dead) continue;
@@ -122,8 +147,14 @@ export function kills(list, o = {}) {
     world.chain++; world.chainT = CHAIN.time;
     const m = mult(world.chain);
     if (m > mult(world.chain - 1)) sfx('cadena_sube', { m });
-    world.score += e.pts * m * L.scoreMul() * (instant ? ECSTASY.scoreMul : 1);
     const agent = e.kind === 'cop' || e.uniform;
+    // Multiplicador acotado a 10 para cumplir estrictamente ranking-rules.js (mult_max = 10)
+    const safeMul = Math.min(10, m * L.scoreMul() * (instant ? ECSTASY.scoreMul : 1));
+    const basePts = Math.min(e.pts, agent ? 1500 : 600);
+    const gained = basePts * safeMul;
+    world.score += gained;
+    batchPts += gained;
+    sx += e.x; sy += e.y;
     p.life = Math.min(PLAYER.life, p.life + (agent ? PLAYER.healAgent : PLAYER.healCivil));
     if (p.lowLife && p.life > 35) { p.lowLife = false; music.lowLife?.(p.life); }
     world.kills++; if (agent) world.agents++;
@@ -133,7 +164,10 @@ export function kills(list, o = {}) {
       world.madT = 0;
       world.madHold = MADNESS.hold;
     }
-    if (!world.frenzy && world.chain >= CHAIN.frenzyFrom) { world.frenzy = true; sfx('frenesi_entra'); music.frenzy?.(true); Pw.onFrenzy(); }
+    if (!world.frenzy && world.chain >= CHAIN.frenzyFrom) {
+      world.frenzy = true; sfx('frenesi_entra'); music.frenzy?.(true); Pw.onFrenzy();
+      J.punch(7); J.ring(p.x, p.y, 110, { r0: 12, dur: 0.36, color: 'gold' });
+    }
     const dir = k.dir ?? Math.atan2(e.y - from.y, e.x - from.x);
     const v = k.variant ? { variant: k.variant, side: k.side || 1 } : variantOf(e, k.dmg ?? 0, k.prev ?? 0, from);
     G.kill({ x: e.x, y: e.y, dir, type: gType(e), variant: v.variant, seed: world.kills * 7919 + e.id, side: v.side,
@@ -148,6 +182,7 @@ export function kills(list, o = {}) {
   }
   if (stack.length) {
     if (o.audio !== false && !(instant && A.hooks.extKill?.(stack.length, stack[0].e.x))) killStack(stack, world.frenzy);
+    J.onKills(stack.length, sx / stack.length, sy / stack.length, batchPts, world.chain, world.frenzy);
     setSoak(stageFor(world.kills)); Pw.check();
   }
   if (o.feel && !instant) {
@@ -171,6 +206,7 @@ export function onBulletKill(e) { L.onDeath(e, false); }
 // ── Ganchos por paso y por cuadro ──
 export const moveOverride = dt => Pw.lungeStep(dt);
 export function step(dt, red) {
+  if (demonBossT > 0) demonBossT = Math.max(0, demonBossT - dt);
   L.step(dt);
   if (red && !X.S.active && !B.active()) Pw.step(dt);
   B.step(dt);

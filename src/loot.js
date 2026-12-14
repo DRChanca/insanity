@@ -13,16 +13,23 @@ import { view } from './view.js';
 import * as E from './entities.js';
 import * as B from './bestial.js';
 import * as Pz from './police.js';
+import * as H from './horde.js';
+import * as C from './combat.js';
+import * as Boss from './boss.js';
+import * as J from './juice.js';
 import { S as ecstasy } from './ecstasy.js';
 import { sfx } from './sfxgate.js';
 import { music } from './audio/music.js';
 import { clamp, TAU } from './util.js';
 
-export const TYPES = ['vida', 'locura', 'ira', 'x2', 'furia', 'soborno'];
-export const LABEL = { vida: 'VIDA +' + LOOT.vida, locura: 'LOCURA', ira: 'IRA', x2: 'PUNTOS ×2', furia: 'FURIA', soborno: 'SOBORNO · BUSCA −1' };
+export const TYPES = ['vida', 'locura', 'ira', 'x2', 'furia', 'soborno', 'iman', 'nova'];
+export const LABEL = {
+  vida: 'VITA +' + LOOT.vida, locura: 'INSANIA', ira: 'IRA', x2: 'PVNCTA ×2',
+  furia: 'FVROR', soborno: 'MVNVS · VIGILES −1', iman: 'MAGNES', nova: 'NOVA',
+};
 // Estado visible (art/fx.js lo lee).
-export const S = { items: [], labels: [], theme: 'calle', x2: 0, furia: 0, fi: 0, seq: 1 };
-export function reset() { S.items.length = 0; S.labels.length = 0; Object.assign(S, { theme: 'calle', x2: 0, furia: 0, fi: 0, seq: 1 }); }
+export const S = { items: [], labels: [], theme: 'calle', x2: 0, furia: 0, iman: 0, fi: 0, seq: 1 };
+export function reset() { S.items.length = 0; S.labels.length = 0; Object.assign(S, { theme: 'calle', x2: 0, furia: 0, iman: 0, fi: 0, seq: 1 }); }
 export function startFlight() { S.fi = 0; }
 export function resize(pt) {
   for (const it of S.items) { pt(it, 'x', 'y'); pt(it, 'x0', 'y0'); }
@@ -78,6 +85,29 @@ function expire(it) {
   sfx('botin_caduca', { type: it.type, x: it.x, y: it.y });
 }
 
+function triggerNova(p) {
+  const K = LOOT.nova;
+  J.ring(p.x, p.y, K.R, { r0: 14, dur: 0.42, color: 'gold' });
+  J.ring(p.x, p.y, K.R * 0.68, { r0: 8, dur: 0.28, color: 'green' });
+  J.punch(10);
+  C.shake(11, 0.26);
+  const r2 = K.R * K.R;
+  world.bullets = world.bullets.filter(b => b.player || (b.x - p.x) ** 2 + (b.y - p.y) ** 2 > r2);
+  const dead = [];
+  for (const e of H.gather(p.x, p.y, K.R + 24)) {
+    if (!e.alive || e.entering > 0 || e.kind === 'walker') continue;
+    const d = Math.hypot(e.x - p.x, e.y - p.y);
+    if (d > K.R + e.r) continue;
+    const res = C.hurtEnemy(e, K.dmg, p.x, p.y, { knock: K.knock });
+    if (res) dead.push({ ...res, d, variant: 'desgarro', side: e.id % 2 ? 1 : -1 });
+  }
+  if (dead.length) C.kills(dead, { from: p, fling: 1.35, lod: i => (i < 6 ? 1 : 0.6) });
+  if (Boss.active() && Boss.S.alive) {
+    const bd = Math.hypot(Boss.S.x - p.x, Boss.S.y - p.y);
+    if (bd <= K.R + Boss.S.r) Boss.hurt(K.bossDmg, p.x, p.y, 'nova');
+  }
+}
+
 function apply(it) {
   const p = world.player, type = it.type;
   if (type === 'vida') {
@@ -90,6 +120,13 @@ function apply(it) {
   else if (type === 'x2') S.x2 = LOOT.x2.time;
   else if (type === 'furia') S.furia = LOOT.furia.time;
   else if (type === 'soborno') Pz.bribe();
+  else if (type === 'iman') {
+    S.iman = LOOT.iman.time;
+    J.ring(p.x, p.y, 130, { r0: 12, dur: 0.4, color: 'green' });
+    J.punch(5);
+  } else if (type === 'nova') {
+    triggerNova(p);
+  }
   S.labels.push({ text: LABEL[type], x: it.x, y: it.y - 16, t: 0, type });
   sfx('botin_' + type, { x: it.x, y: it.y, flight: world.phase === 'flight' });
 }
@@ -116,17 +153,31 @@ export function step(dt) {
   markNew();
   if (S.x2 > 0 && (S.x2 -= dt) <= 0) { S.x2 = 0; sfx('botin_fin_x2'); }
   if (S.furia > 0 && (S.furia -= dt) <= 0) { S.furia = 0; sfx('botin_fin_furia'); }
+  if (S.iman > 0 && (S.iman -= dt) <= 0) { S.iman = 0; sfx('botin_fin_iman'); }
   // huida: objetos a su hora
   if (world.phase === 'flight') {
     while (S.fi < LOOT.flight.at.length && world.flightT >= LOOT.flight.at[S.fi]) { S.fi++; flightDrop(); }
   }
+  const magOn = S.iman > 0;
   for (let i = S.items.length - 1; i >= 0; i--) {
     const it = S.items[i];
     it.t += dt;
     if (it.t >= LOOT.life) { expire(it); continue; }
     const meterPaused = ecstasy.active && (it.type === 'locura' || it.type === 'ira');
-    if (!meterPaused && it.t >= LOOT.pop && Math.hypot(it.x - p.x, it.y - p.y) <= LOOT.radius) { S.items.splice(i, 1); apply(it); }
-    else if (!it.warned && it.t >= LOOT.life - LOOT.blink) { it.warned = true; sfx('botin_aviso', { type: it.type, x: it.x, y: it.y }); }
+    if (p && !meterPaused && it.t >= LOOT.pop) {
+      const dx = p.x - it.x, dy = p.y - it.y, d = Math.hypot(dx, dy);
+      const pullR = magOn ? LOOT.iman.pullR : LOOT.iman.passiveR;
+      const pullSpd = magOn ? LOOT.iman.speed : LOOT.iman.passiveSpeed;
+      if (d > 1 && d <= pullR) {
+        const go = Math.min(d, pullSpd * dt);
+        it.x += (dx / d) * go;
+        it.y += (dy / d) * go;
+        it.x0 = it.x;
+        it.y0 = it.y;
+      }
+      if (Math.hypot(it.x - p.x, it.y - p.y) <= LOOT.radius) { S.items.splice(i, 1); apply(it); continue; }
+    }
+    if (!it.warned && it.t >= LOOT.life - LOOT.blink) { it.warned = true; sfx('botin_aviso', { type: it.type, x: it.x, y: it.y }); }
   }
   for (let i = S.labels.length - 1; i >= 0; i--) if ((S.labels[i].t += dt) > 0.9) S.labels.splice(i, 1);
 }

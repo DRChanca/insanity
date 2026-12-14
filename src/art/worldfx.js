@@ -5,11 +5,11 @@
 //   · Movimiento reducido: fija altura, destello, giro de aros, etiquetas y suprime estelas bestiales.
 //   · Textos pequeños en tinta oscura de la fase sobre papel; verde reservado a borde, símbolo y señal.
 //   · Áreas bestiales (Hostia/Bomba) con rayos, contorno y huecos para no borrar el rayado del grabado.
-import { W, LOOT, LOOT_INK, POWERS, BESTIAL } from '../config.js';
+import { W, ART, LOOT, LOOT_INK, POWERS, BESTIAL } from '../config.js';
 import { world } from '../world.js';
 import { view } from '../view.js';
-import { getCel, PALS } from './cels.js';
-import { oval } from './print.js';
+import { getCel, PALS, celDPR } from './cels.js';
+import { oval, burin, printTone, sheet, silhouette } from './print.js';
 import { icon } from './fx.js';
 import { BLACK, BONE } from './negro.js';
 import { poseOf } from '../entities.js';
@@ -57,8 +57,58 @@ function drawTextHalo(c, s, x, y, font, color, haloColor = BONE, haloW = 3.2, sp
   if (hasSpacing) c.letterSpacing = '0px';
 }
 
+const GREEN_PAL = { ink: INK, mid: '#5CF2B0', dark: SHADE, paper: BONE, hot: false };
+
+// Iconos grabados propios de los nuevos botines ('iman' y 'nova'), horneados con la misma trama
+// y reserva de papel que art/fx.js para mantener coherencia visual al 100 %.
+const EXTRA_ICONS = {
+  iman: b => { // herradura magnética grabada con arcos de atracción
+    b.P('M-20 -20H-8V2C-8 10 8 10 8 2V-20H20V2C20 22 -20 22 -20 2Z', 165, 2, 15);
+    b.P('M-20 -20H-8V-10H-20Z', 245, 1.8, 15);
+    b.P('M8 -20H20V-10H8Z', 245, 1.8, 15);
+    b.hatch([-17, 4, -8, 15, 8, 15], [-12, 2, -6, 10, 6, 10], 4, 45, 0.9);
+    // Arcos de campo magnético entre los polos
+    b.L('M-7 -24C-3 -28 3 -28 7 -24', 1.6, 15);
+    b.L('M-13 -28C-5 -33 5 -33 13 -28', 1.3, 45);
+    b.L('M-14 -15H-10M10 -15H14', 1.5, 20);
+  },
+  nova: b => { // estrella nova radiante de ocho puntas con anillo interior
+    b.P('M0 -28L6 -9L20 -20L9 -6L28 0L9 6L20 20L6 9L0 28L-6 9L-20 20L-9 6L-28 0L-9 -6L-20 -20L-6 -9Z', 225, 2, 15);
+    b.E(0, 0, 9.5, 9.5, 90);
+    b.E(0, 0, 4.6, 4.6, 250);
+    b.L('M0 -24V-11M0 11V24M-24 0H-11M11 0H24', 1.4, 20);
+    b.L('M-15 -15L-8 -8M15 -15L8 -8M-15 15L-8 8M15 15L8 8', 1.1, 35);
+  },
+};
+const extraIconCache = new Map();
+let extraIconDPR = 0;
+
+function extraIcon(name, size = 26) {
+  const d = celDPR() || 2;
+  if (d !== extraIconDPR) { extraIconCache.clear(); extraIconDPR = d; }
+  const key = name + '|' + size;
+  let ic = extraIconCache.get(key);
+  if (ic) return ic;
+  const n = Math.ceil(size * d) + 6, a = sheet(n), g = a.getContext('2d'), f = size * d / 64;
+  g.setTransform(f, 0, 0, f, n / 2, n / 2);
+  EXTRA_ICONS[name](burin(g));
+  const tone = printTone(a, GREEN_PAL, ART.GS, 911), out = sheet(n), o = out.getContext('2d'), halo = silhouette(tone, BONE), r = 1.6 * d;
+  for (let j = 0; j < 10; j++) o.drawImage(halo, r * Math.cos(j * TAU / 10), r * Math.sin(j * TAU / 10));
+  o.drawImage(tone, 0, 0);
+  ic = { a: out, s: n / d };
+  extraIconCache.set(key, ic);
+  return ic;
+}
+
+function lootIconName(th, type) {
+  if (EXTRA_ICONS[type]) return type;
+  const mapped = th && th[type];
+  if (mapped && EXTRA_ICONS[mapped]) return mapped;
+  return mapped || type;
+}
+
 function putIcon(c, name, x, y, size, alpha = 1) {
-  const ic = icon(name, size);
+  const ic = EXTRA_ICONS[name] ? extraIcon(name, size) : icon(name, size);
   const a = c.globalAlpha;
   c.globalAlpha = a * alpha;
   c.drawImage(ic.a, x - ic.s / 2, y - ic.s / 2, ic.s, ic.s);
@@ -390,6 +440,14 @@ export function drawGreenGround(c, pal, t, blackOn = false) {
     }
     c.strokeStyle = BONE; c.lineWidth = 4.4; c.stroke();
     c.strokeStyle = expiring ? INK : SHADE; c.lineWidth = 2.2; c.stroke();
+    if (it.type === 'iman' || it.type === 'nova') {
+      // Halo distintivo para botines especiales ('iman' y 'nova') en verde puro
+      const r2 = LOOT.radius + (view.reduced ? 4 : 4 + 1.8 * Math.sin(t * 6 + it.id));
+      c.setLineDash(DASH);
+      c.beginPath(); c.arc(0, 0, r2, 0, TAU);
+      c.strokeStyle = INK; c.lineWidth = 1.4; c.stroke();
+      c.setLineDash(NODASH);
+    }
     c.restore();
   }
   // 2. Portadores de botín: aro verde con reserva y cuatro marcas cardinales de registro.
@@ -464,15 +522,19 @@ export function drawGreenLiving(c, pal, t, blackOn = false) {
     const bob = view.reduced ? 3 : 3 + 2.5 * Math.sin(t * 4.4 + it.id);
     const paused = blackOn && (it.type === 'locura' || it.type === 'ira');
     const alpha = paused ? 0.72 : 1;
-    putIcon(c, th[it.type], q.x, q.y - 10 - bob - q.h, 26, alpha);
+    const iy = q.y - 10 - bob - q.h;
+    putIcon(c, lootIconName(th, it.type), q.x, iy, 26, alpha);
     const gr = view.reduced ? 3.5 : (expiring ? 2.8 + 1.8 * Math.abs(Math.cos(t * 2 * PI)) : 3 + 1.4 * Math.sin(t * 6 + it.id));
-    glint(c, q.x + 10, q.y - 21 - bob - q.h, gr * alpha, view.reduced ? 0 : t * 2);
+    glint(c, q.x + 10, iy - 11, gr * alpha, view.reduced ? 0 : t * 2);
+    if (it.type === 'nova' && !view.reduced) {
+      glint(c, q.x - 10, iy + 8, gr * 0.72 * alpha, -t * 2.5);
+    }
   }
   // 2. Portadores: icono verde flotando sobre la cabeza con destello.
   for (const e of world.ents) if (e.alive && e.loot) {
     const y = e.y - 46 - (view.reduced ? 0 : 2 * Math.sin(t * 5 + e.id));
     const a = e.entering > 0 ? 0.45 : 1;
-    putIcon(c, th[e.loot], e.x, y, 15, a);
+    putIcon(c, lootIconName(th, e.loot), e.x, y, 15, a);
     const gr = (view.reduced ? 3.2 : 2.5 + 1.6 * Math.abs(Math.sin(t * 5.5 + e.id))) * a;
     glint(c, e.x + 8, y - 7, gr, view.reduced ? 0 : t * 2.5 + e.id);
   }

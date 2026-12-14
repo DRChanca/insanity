@@ -13,7 +13,13 @@ export const TAPE = { x: 64, y0: 366, y1: 494 };
 const STREET_TAPE = { ...TAPE };
 // Salas (rooms.js): cada sala trae sus bocas N/S/W/E (W lleva la cinta, E la tanqueta) en su espacio de
 // 390 × 844; null vuelve a las de la calle.
-export function setRoomPolice(def) { MOUTHS = (def && def.mouths) || STREET_MOUTHS; Object.assign(TAPE, (def && def.tape) || STREET_TAPE); }
+let disabled = false;
+export function setRoomPolice(def) { MOUTHS = (def && def.mouths) || STREET_MOUTHS; Object.assign(TAPE, (def && def.tape) || STREET_TAPE); if (def && def.disabled) setDisabled(true); }
+export function setDisabled(on) {
+  disabled = !!on;
+  if (disabled) { resetPolice(); world.sniper = null; }
+}
+export const isDisabled = () => disabled;
 
 const police = { pending: [], waveDue: Infinity, cycle: 0, waiting: false, lastBurst: -9, groupId: 1, arrivals: [], squads: {}, rows: {} };
 export function resetPolice() { Object.assign(police, { pending: [], waveDue: Infinity, cycle: 0, waiting: false, lastBurst: -9, groupId: 1, arrivals: [], squads: {}, rows: {} }); }
@@ -21,6 +27,7 @@ export function resetPolice() { Object.assign(police, { pending: [], waveDue: In
 // `delay` s de partida después (coche o tanqueta en su boca, primera oleada del nivel; cinta desde el nivel 3).
 export function followInto(delay) {
   resetPolice();
+  if (disabled) return;
   if (world.level >= 1) police.arrivals.push({ t: world.t + delay, level: world.level, follow: true });
 }
 export const followDue = () => { const a = police.arrivals.find(x => x.follow); return a ? a.t : null; };
@@ -53,6 +60,8 @@ export function bribe() {
 }
 export function levelUp(L) {
   world.level = L; world.levelStamp = LEVEL_UP_STAMP; world.heatAny = true;
+  world.peakHeat = Math.max(world.peakHeat || 0, L);
+  if (disabled) return;
   snd('busca_sube', { level: L });
   if (L === 3 && !world.tape) { world.tape = true; snd('cinta', {}); }
   // 0,9 s después llega el coche (en el nivel 5, la tanqueta) con la primera oleada del nivel.
@@ -93,6 +102,7 @@ function waveFits(group) {
   return aliveCops() + police.pending.length + group.length <= max;
 }
 export function policeStep(dt) {
+  if (disabled) { if (world.levelStamp > 0) world.levelStamp -= dt; return; }
   placeVehicles();
   // llegadas por subida de nivel (si se suben dos de golpe, la composición es la del nivel actual)
   for (let i = 0; i < police.arrivals.length; i++) {
@@ -346,7 +356,7 @@ export function shielded(e, fromX, fromY) {
 
 // ── Francotirador (nivel 5): sigue 1,30 s, fija 0,35 s, dispara; cada 5 s ──
 export function sniperStep(dt) {
-  if (world.level < 5) { world.sniper = null; return null; }
+  if (disabled || world.level < 5) { world.sniper = null; return null; }
   let s = world.sniper;
   if (!s) s = world.sniper = { t: 2, phase: 'idle' };
   s.t += dt;

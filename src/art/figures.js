@@ -1074,5 +1074,5 @@ const forms=sideForms.map((f,k)=>(c,p,pose={})=>{
  else{const r=pose.reach||0;at(c,r*16,0,1,r*.5,()=>f(c,p,{...pose,step:pose.step??amp[k]*sw}))}
 });
 const scale=[.33,.277,.279,.313,.283,.285,.285,.3,.292,.292];
-const names=['Protagonista','Oficinista','Corredora','Repartidor','Viandante','Agente de barrio','Patrullero','Antidisturbios','Asalto','Soldado'],beasts=['Ruptura','Boca del Infierno','Parca','Trono','Serafín','Custodio','Heraldo','Cruzado','Arcángel','Legión'];
+const names=['Protagonista','Scriba','Cursor','Tabellarius','Viator','Vigil vici','Excubitor','Miles turbae','Expugnator','Miles'],beasts=['Ruptura','Os Inferni','Parca','Thronus','Seraphim','Custos','Praeco','Cruciger','Archangelus','Legio'];
 export {tube,limb,legF,gait,limbFB,legFB,armFB,sideGait,sideLeg,sideArm,flameSword,trumpet,fireLance,copFace,hat,face,nape,hand,shoe,trouser,caseArm,clerkHead,maw,profile,sneaker,needle,parcel,eye,throne,canopy,copHead,haloHead,wing,gear,forms,scale,amp,names,beasts};

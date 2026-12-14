@@ -1,6 +1,6 @@
 # Insanity · Sonido
 
-En azul suena un nocturno de Chopin y una calle. El nocturno se pudre a medida que sube la tensión y se corta 400 ms antes de la ruptura. En rojo entra metal a compás con el cambio de plancha y cada cuerpo que se abre se oye entero: golpe, hueso, desgarro, chorro, pieza que cae. Al morir, el metal se para como una cinta. Cuando aparece «Eran personas.», el nocturno sigue exactamente donde se había cortado: la música no paró nunca; quien dejó de oírla fue él.
+En azul suena un nocturno de Chopin y una calle. El nocturno se pudre a medida que sube la tensión y se corta 280 ms antes de la ruptura. En rojo entra metal a compás con el cambio de plancha y cada cuerpo que se abre se oye entero: golpe, hueso, desgarro, chorro, pieza que cae. Al morir, el metal se para como una cinta. Cuando aparece «Eran personas.», el nocturno sigue exactamente donde se había cortado: la música no paró nunca; quien dejó de oírla fue él.
 
 La música son tres archivos (ver `assets/audio/LICENSES.md`). Todo lo demás se sintetiza con Web Audio. Los tiempos de estado son los de DESIGN.md; si un tiempo de este documento contradice a DESIGN, manda DESIGN.
 
@@ -143,7 +143,7 @@ Qué suena si una pista no está:
 
 | Falta | Comportamiento |
 |---|---|
-| Nocturno al empezar el paseo | El paseo suena solo con la calle. Si queda listo antes del segundo 6, entra en la posición `tiempo de paseo` con fundido de 400 ms y ya con la degradación que corresponda. Después del segundo 6 no entra. |
+| Nocturno al empezar el paseo | El paseo suena solo con la calle. Si queda listo antes del segundo 4,2, entra en la posición `tiempo de paseo` con fundido de 400 ms y ya con la degradación que corresponda. Después del segundo 4,2 no entra. |
 | Nocturno en la revelación | Solo vuelve el tráfico (3.7). |
 | `metal_160` en la ruptura | **Pulso de respaldo** (abajo) desde la ruptura +480 ms. Cuando la pista esté lista, entra en el siguiente múltiplo de 1,5 s contado desde ruptura +480 ms, desde la posición 0 del bucle; el respaldo se funde en 50 ms. Si falló, el respaldo dura toda la partida. |
 | `metal_200` al nivel 4 | Seguir con `metal_160` usando las ganancias de nivel 4–5 y cambiar en el primer compás múltiplo de 4 en que esté lista. |
@@ -160,7 +160,7 @@ Notación de tiempo: `R` es el instante de inicio de la ruptura, `C` el de la ca
 - Al llegar desde «Volver al inicio»: el nocturno que venía sonando en resultado continúa sin corte; `musGanancia` sube de 0,5 a 1,0 en 600 ms y el tráfico se funde en 600 ms.
 - Sin efectos, salvo los de interfaz.
 
-### 3.2 Paseo (12 s)
+### 3.2 Paseo (8,4 s)
 
 Al entrar: si el nocturno ya suena y `nocPos` ≤ 50 s, sigue sin cortes. Si `nocPos` > 50 s, o no sonaba, arrancar desde 0 (con fundido cruzado de 250 ms si sonaba) para que el fundido final del archivo no caiga dentro del paseo.
 
@@ -186,20 +186,20 @@ Valores resultantes en las filas de la partitura:
 | Segundo | Estrés | Tasa (cents) | Vaivén | Trémolo | Paso bajo / Q | Paso alto | Cortes por tic | Saturación | Nivel | Pitido |
 |---:|---:|---|---:|---:|---|---:|---:|---:|---:|---:|
 | 0 | 0 | 1,000 (0) | 0 | 0 | 16000 Hz / 0,7 | 20 Hz | 0 | 0 | 1,00 | 0 |
-| 2 | 0,10 | 1,000 (0) | 0 | 0 | 16000 / 0,7 | 20 | 0 | 0 | 1,00 | 0 |
-| 4 | 0,25 | 1,000 (0) | 0,0020 | 0 | 10740 / 1,0 | 20 | 0 | 0 | 1,00 | 0 |
-| 6 | 0,44 | 0,994 (−11) | 0,0070 | 0 | 5040 / 1,7 | 20 | 0 | 0 | 1,00 | 0 |
-| 8 | 0,65 | 0,972 (−50) | 0,0143 | 0,0011 | 1850 / 2,5 | 20 | 0 | 0,22 | 0,82 | 0 |
-| 10 | 0,84 | 0,938 (−111) | 0,0224 | 0,0041 | 670 / 3,3 | 65 | 0,27 | 0,43 | 0,67 | 0,012 |
-| 11,6 | 0,98 | 0,905 (−172) | 0,0290 | 0,0074 | 300 / 4,0 | 158 | 0,47 | 0,58 | 0,55 | 0,035 |
+| 1,4 | 0,10 | 1,000 (0) | 0 | 0 | 16000 / 0,7 | 20 | 0 | 0 | 1,00 | 0 |
+| 2,8 | 0,25 | 1,000 (0) | 0,0020 | 0 | 10740 / 1,0 | 20 | 0 | 0 | 1,00 | 0 |
+| 4,2 | 0,44 | 0,994 (−11) | 0,0070 | 0 | 5040 / 1,7 | 20 | 0 | 0 | 1,00 | 0 |
+| 5,6 | 0,65 | 0,972 (−50) | 0,0143 | 0,0011 | 1850 / 2,5 | 20 | 0 | 0,22 | 0,82 | 0 |
+| 7 | 0,84 | 0,938 (−111) | 0,0224 | 0,0041 | 670 / 3,3 | 65 | 0,27 | 0,43 | 0,67 | 0,012 |
+| 8,12 | 0,98 | 0,905 (−172) | 0,0290 | 0,0074 | 300 / 4,0 | 158 | 0,47 | 0,58 | 0,55 | 0,035 |
 
-Lectura: hasta el segundo 4 el piano está intacto. Entre 4 y 6 pierde brillo y empieza a mecerse. A los 8 suena detrás de una pared, medio tono caído y ronco. A los 10 se entrecorta y queda una banda estrecha y resonante. A los 11,6 es un hilo desafinado bajo el latido.
+Lectura: hasta el segundo 2,8 el piano está intacto. Entre 2,8 y 4,2 pierde brillo y empieza a mecerse. A los 5,6 suena detrás de una pared, medio tono caído y ronco. A los 7 se entrecorta y queda una banda estrecha y resonante. A los 8,12 es un hilo desafinado bajo el latido.
 
 La calle del paseo (tráfico, timbre, claxon, latido, pasos) está en 4.10 y sigue la misma partitura.
 
-**Segundo 11,6 (DESIGN: «Cortar sonido»).** Todo lo que suena —nocturno, tráfico, latido, pitido, pasos— va a ganancia 0 con rampa lineal de 5 ms y se detiene. Guardar `nocCorte = nocPos`. Quedan 400 ms de silencio absoluto hasta la ruptura. En esos 400 ms no suena nada, tampoco los pasos.
+**Segundo 8,12 (DESIGN: «Cortar sonido»).** Todo lo que suena —nocturno, tráfico, latido, pitido, pasos— va a ganancia 0 con rampa lineal de 5 ms y se detiene. Guardar `nocCorte = nocPos`. Quedan 280 ms de silencio absoluto hasta la ruptura. En esos 280 ms no suena nada, tampoco los pasos.
 
-**«Saltar».** Suena `ui_toque`; en el mismo instante se corta todo igual (5 ms) y se guarda `nocCorte`. La ruptura empieza de inmediato, sin los 400 ms de vacío.
+**«Saltar».** Suena `ui_toque`; en el mismo instante se corta todo igual (5 ms) y se guarda `nocCorte`. La ruptura empieza de inmediato, sin los 280 ms de vacío.
 
 ### 3.3 Ruptura (480 ms)
 
@@ -232,7 +232,7 @@ El envío de suciedad está compensado en sonoridad: el camino saturado sale a 0
 
 `pts = bajas × 1 + segundosEnRojo / 3 + salas (+12 nueva / +4 revisita) + poderes (+8) + ataquesBestiales (+15)`
 
-Los umbrales de los **5 escalones** son `[0, 25, 65, 120, 200]` (tope `u = 1` en 290). La busca fija además un suelo mínimo (`heatFloor = [0, 0, 1, 2, 3, 4]`), de forma que cada subida de busca empuja la escalera hacia arriba. Sólo se mantienen descodificados el nocturno, el escalón que suena y el siguiente (los anteriores se liberan de RAM al completar el cambio).
+Los umbrales de los **5 escalones** son `[0, 25, 65, 120, 200]` (tope `u = 1` en 290). Además de la busca (`heatFloor = [0, 0, 1, 2, 3, 4]`), la **profundidad de círculo del descenso de Dante** (`circle` 0..9 vía `music.setRoom(id, info)`) fija un suelo mínimo de escalón y avance (`circleFloor = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]`, `circleUFloor = [0, 0,45, 0, 0,55, 0, 0,55, 0, 0,60, 0,25, 0,80]`), y el jefe final Lucifer fija suelo 3 (Fase 1) o 4 (Fases 2–3). Sólo se mantienen descodificados el nocturno, el escalón que suena y el siguiente (los anteriores se liberan de RAM al completar el cambio).
 
 **Escalones de metal:**
 
@@ -320,7 +320,7 @@ Si `nocCorte` cae en los últimos 3 s del archivo (dentro del fundido grabado), 
 - Latido de 4.9 con periodo `1 − 0,58·s'` s. Pasos del jugador como en el paseo.
 - Las sirenas se oyen como son: la sirena real de 3.6 (660/880 Hz, paso bajo 1800 Hz) a ganancia 0,06 mientras haya policía viva, en lugar de las sirenas del delirio. Las llegadas de coche, disparos, balas, porrazos, embestidas, francotirador y daño al jugador usan sus recetas de 4.4–4.8 sin las capas de trompeta, coro o llama; donde una receta sólo tiene versión de delirio, usar su capa de ruido e impacto y omitir la tonal.
 - Los civiles no tienen voz de delirio. Un civil muerto por bala usa las capas de impacto y caída de 4.2 sin `voz`.
-- En `h = 9,6 s`: todo a 0 en 5 ms, `nocCorte = nocPos`, 400 ms de silencio absoluto, como en el segundo 11,6 del paseo.
+- En `h = 9,6 s`: todo a 0 en 5 ms, `nocCorte = nocPos`, 400 ms de silencio absoluto.
 - En `h = 10 s`: ruptura de 3.3 completa. El metal entra en R+480 desde `loopStart` con la pista que corresponda a la busca actual (`metal_200` si es ≥ 4) y los valores de la tabla de 3.4 para ese nivel.
 
 **Muerte en la huida.** Caída de 3.5 aplicada al nocturno en lugar del metal (misma parada de cinta). Revelación de 3.6 tal cual; como `nocCorte` se actualiza en la caída, el nocturno vuelve limpio en V+2400 donde se cortó.
@@ -335,7 +335,18 @@ Activado por `ecstasy.js` durante los 4 segundos del modo negro (alias `music.ex
   - **Rugido alimentado por bajas (`busGore`)**: `B` modulado + sierras 55/58,3 Hz saturadas + `M` subgrave; durante el modo negro `killStack` redirige las bajas a este rugido y dispara un golpe seco `extasis_golpe` (máximo cada 90 ms) para mantener las muertes legibles.
   - **Latido y sub-pulso a mitad de tempo** (`2 × M.P`). El bus de ambiente (sirenas, salas, coro de la hueste) se hunde −8 dB.
   - **Anticipo (3,64 → 3,96 s)**: subida breve de ruido filtrado anunciando el regreso al rojo.
-- **Salida (`music.ecstasy(false)` o seguro a 4,05 s)**: se ajusta al siguiente pulso en `[40, 220] ms` (en fase con el cierre visual de 160 ms), dispara golpe de retorno al rojo, apaga la copia oscura/coro/rugido, restaura `busAmbiente` y devuelve el metal rojo (o el nuevo escalón ganado durante los 4 s) en seco. En lucidez o caída durante el modo negro, la parada de cinta actúa directamente sobre la copia a media velocidad.
+- **Salida (`music.ecstasy(false)` o seguro a 4,05 s)**: se ajusta al siguiente pulso en `[40, 220] ms` (en fase con el cierre visual de 160 ms), dispara golpe de retorno al rojo, apaga la copia oscura/coro/rugido, restaura `busAmbiente` y devuelve el metal rojo (o el nuevo escalón ganado durante los 4 s) en seco. En lucidez o caída durante el modo negro, la parada de cinta actúa directamente sobre la copia a media velocidad. Si el jefe final Lucifer está activo (`music.boss(1|2|3)`), su capa se silencia durante los 4 s de éxtasis y vuelve sincronizada al salir del modo negro.
+
+### 3.10 Tema del Jefe Final Lucifer y Resolución Celestial (`music.boss(phase)`)
+
+Exportado como `boss(phase)` y `music.boss(phase)` en `src/audio/music.js` (nodos permanentes sin asignaciones por pulso, limitado suavemente por `WaveShaper suave` hacia `musGanancia`):
+
+- **`phase === 1` (Lucifer · Fase 1)**: tema infernal en Mi frigio/menor con **órgano grave** (subpedal 41,2 Hz + cuerpo E2/B2/E3 + lengüeta), **pulso épico** a compás, **coro oscuro** de seis voces con formantes vocales (`PBn 430 / 920 / 2200 Hz`, rev 0,35) y metal forzado al menos al escalón 3 (`metal_206`, Mi menor).
+- **`phase === 2` (Lucifer · Fase 2)**: escala al escalón 4 (`metal_226`), abre brillo metálico y filtro del órgano (`1280 Hz`), activa **doble bombo** en semicorcheas, desplaza el coro hacia tensiones de tritono/segunda menor y dispara **acentos coral/tritono** agresivos en los pulsos fuertes y síncopas.
+- **`phase === 3` (Lucifer · Fase 3)**: clímax absoluto con todas las capas al máximo: **riff palm-mute chug** continuo con tritono, **doble bombo** ininterrumpido, **plato china** a cada pulso, **realimentación armónica (`shriek` Mi4/Si♭4)**, órgano en registro pleno (`1950 Hz`) y **coro apocalíptico** con vibrato amplio.
+- **`phase === 'death'`**: caída dramática de **3,2 s**: detiene lechos de combate, aplica parada de cinta lenta al metal, y dispara **gong/campana profunda** (7 parciales inarmónicos sobre Mi1/Mi2), **subgrave descendente** (`96→22 Hz` en 3,2 s) y **estallidos de hielo cristalino** en cascada con reverberación. Todas las fuentes se detienen y desconectan al acabar.
+- **`phase === 'victory'` (*«Y salimos a volver a ver las estrellas.»*)**: limpia todo resto infernal/metal y abre un **coro luminoso en Mi mayor abierto (`E add9`)** con formantes cálidos y respiración lenta (`0,14 Hz`), acompañado de **armónicos cristalinos estelares** (`659 / 988 / 1661 / 1976 Hz`) y brisa nocturna tenue.
+- **`phase === false || phase == null`**: sale del modo jefe con fundido limpio (`240 ms`), desconectando todos los nodos y restaurando la mezcla del círculo si sigue en rojo.
 
 ### 3.7 Resultado, reintento y vuelta
 
@@ -364,7 +375,7 @@ Activado por `ecstasy.js` durante los 4 segundos del modo negro (alias `music.ex
 |---|---|
 | Azul, acera | `M` → PB 220 Hz Q 1 · 0,22 · A2 · D70. `B` → PBn 1800 Hz Q 2 · 0,05 · A1 · D18 (suela). |
 | Rojo, seco | `M` → PB 160 Hz Q 1 · 0,20 · A2 · D80. Seno 70→45 Hz/50 · 0,15 · A1 · D60. |
-| Paseo desde el segundo 10 («duplicar pasos») | El paso azul y, además, una copia @90 ms con frecuencias × 0,8 y pico × 0,6. |
+| Paseo desde el segundo 7 («duplicar pasos») | El paso azul y, además, una copia @90 ms con frecuencias × 0,8 y pico × 0,6. |
 
 **`paso_sangre`** · `busGore` · gore · prioridad 12. Sustituye a `paso` en rojo cuando el jugador tiene cargas de pisada (> 0) o pisa una celda con cobertura ≥ 0,45. Pico de todas las capas × (0,4 + 0,1 × cargas), con cargas = 6 si está sobre charco. ±20 % de frecuencia.
 
@@ -661,7 +672,7 @@ Lecho en `busCuerpo`. Un latido es un par:
 
 | Estado | Periodo | `g` |
 |---|---|---|
-| Paseo, desde el segundo 6 | `1 − 0,58 × estrés` s (0,74 s a los 6 s; 0,43 s a los 11,6 s) | `0,25 + 0,45 · c((s−0,44)/0,54)` |
+| Paseo, desde el segundo 4,2 | `1 − 0,58 × estrés` s (0,74 s a los 4,2 s; 0,43 s a los 8,12 s) | `0,25 + 0,45 · c((s−0,44)/0,54)` |
 | Rojo | Cada 2 pulsos de la pista, sobre los pulsos 1 y 3 | 0,30 |
 | Frenesí | Cada pulso. Si el periodo es < 0,32 s (con `metal_200`), el segundo golpe va @120 ms. | 0,45 |
 | Vida baja | El del estado | × 1,6 |
@@ -675,14 +686,14 @@ Sigue la partitura de DESIGN. Todo a `busAmbiente`.
 | Segundo | Sonido | Receta |
 |---:|---|---|
 | 0 | Pasos aislados | `paso` azul. Nada más suena salvo el nocturno. |
-| 2 | **Tráfico** (lecho) | `R` → PB `450 + 950 s²` Hz, ganancia 0,08 con fundido de entrada de 1,5 s. `sierra` 55 Hz → PB 160 Hz, ganancia 0,02. **Coche que pasa**, cada 3–5 s aleatorios: `B` → PBn 500→1200 Hz en 0,8 s y 1200→500 Hz en 0,8 s, Q 1 · 0,05 · A600 · S400 · D600, con panorama de −0,6 a +0,6 o al revés. El filtro del lecho se abre con el estrés: la calle se vuelve más áspera. |
-| 2–10 | Pasos de peatones | Cada peatón, `paso` azul a pico × 0,3 cada 27 px. Solo los dos más cercanos. |
-| 4 | **Timbre doble** | Dos veces, separadas 150 ms: seno 880 Hz · 0,12 · A1 · D300 + seno 2217 Hz · 0,03 · A1 · D120. rev 0,3. |
-| 6 | **Latido** | Empieza (4.9). |
-| 6,3 | Radio del agente de barrio | `radio` (4.4) a pico × 0,6, con panorama en (36, 330). Primer uniforme, primer aviso. |
-| 8 | **Claxon** | `sierra` 220 Hz + `sierra` 277 Hz → PB 1800 Hz · 0,12 · A8 · S380 · D30. Los últimos 120 ms, ambas frecuencias caen un 3 %. |
-| 10 | **Duplicar tráfico y pasos** | Ganancia del lecho de tráfico a 0,16 en 300 ms. Segunda capa: `R` → PBn 900 Hz Q 0,8, ganancia 0,06. Coches que pasan cada 1,5–2,5 s. Pasos del jugador con su copia retrasada (4.1); pasos de peatones a pico × 0,5. |
-| 11,6 | **Corte** | Todo a 0 en 5 ms (3.2). |
+| 1,4 | **Tráfico** (lecho) | `R` → PB `450 + 950 s²` Hz, ganancia 0,08 con fundido de entrada de 1,05 s. `sierra` 55 Hz → PB 160 Hz, ganancia 0,02. **Coche que pasa**, primero a los 2,1 s y luego cada 2,1–3,5 s: `B` → PBn 500→1200 Hz en 0,8 s y 1200→500 Hz en 0,8 s, Q 1 · 0,05 · A600 · S400 · D600, con panorama de −0,6 a +0,6 o al revés. El filtro del lecho se abre con el estrés: la calle se vuelve más áspera. |
+| 1,4–7 | Pasos de peatones | Cada peatón, `paso` azul a pico × 0,3 cada 27 px. Solo los dos más cercanos. |
+| 2,8 | **Timbre doble** | Dos veces, separadas 150 ms: seno 880 Hz · 0,12 · A1 · D300 + seno 2217 Hz · 0,03 · A1 · D120. rev 0,3. |
+| 4,2 | **Latido** | Empieza (4.9). |
+| 4,41 | Radio del agente de barrio | `radio` (4.4) a pico × 0,6, con panorama en (36, 330). Primer uniforme, primer aviso. |
+| 5,6 | **Claxon** | `sierra` 220 Hz + `sierra` 277 Hz → PB 1800 Hz · 0,12 · A8 · S380 · D30. Los últimos 120 ms, ambas frecuencias caen un 3 %. |
+| 7 | **Duplicar tráfico y pasos** | Ganancia del lecho de tráfico a 0,16 en 300 ms. Segunda capa: `R` → PBn 900 Hz Q 0,8, ganancia 0,06. Coches que pasan cada 1,05–1,75 s. Pasos del jugador con su copia retrasada (4.1); pasos de peatones a pico × 0,5. |
+| 8,12 | **Corte** | Todo a 0 en 5 ms (3.2). |
 
 ### 4.11 Estados, cadena e interfaz
 
@@ -787,19 +798,49 @@ Categoría `botin` (tope 3, cadencia filtrada en `src/sfxgate.js`):
 - `botin_marca`: destello agudo breve (`1760 / 2637 Hz`, 0,055) al entrar un portador.
 - `botin_suelta`: rebote tonal ascendente (`tri` `940→1420 Hz`, más brillante en huida) + toque metálico.
 - `botin_aviso` / `botin_caduca`: doble pitido suave a 1318,5 Hz (2 s antes de caducar) y soplo descendente al desaparecer.
-- Recogidas: `botin_vida` (quinta/octava cálida 523→784→1047 Hz + latido suave), `botin_locura` (oleada oscura de sierras saturadas; riser extra en huida), `botin_ira` (golpe subgrave + quinta saturada), `botin_x2` (arpegio 880/1318/1760 Hz), `botin_furia` (aceleración de ruido + sierra `220→440 Hz`), `botin_soborno` (crujido de papel + sello + descenso de alivio 659→494 Hz).
+- Recogidas: `botin_vida` (quinta/octava cálida 523→784→1047 Hz + latido suave), `botin_locura` (oleada oscura de sierras saturadas; riser extra en huida), `botin_ira` (golpe subgrave + quinta saturada), `botin_x2` (arpegio 880/1318/1760 Hz), `botin_furia` (aceleración de ruido + sierra `220→440 Hz`), `botin_soborno` (crujido de papel + sello + descenso de alivio 659→494 Hz), `botin_iman` (barrido magnético ascendente cristalino `520→1560` y `780→2340 Hz` + filtro resonante), `botin_nova` (descarga/onda expansiva limpia con subgrave `185→38 Hz`, anillo `R` descendente y halo armónico).
 - Expiraciones: `botin_fin_x2` y `botin_fin_furia` (descensos cortos suaves).
+- **Dopamina ×500 (`cat: 'ui'`)**: `multikill` (usa `o.count` para elevar tono hasta +12 semitonos y brillo/armónico superior al crecer la racha; puerta `0,09 s`) y `racha_hito` (fanfarria breve infernal/metal con acorde de quinta distorsionado ascendente, plato y brillo; puerta `0,45 s`).
 
-### 4.15 Salas (transiciones y ambiente por sala)
+### 4.15 Salas y 9 Círculos del Infierno (transiciones, atmósfera y fenómenos)
 
 - **Transiciones (`rooms.js`)**: `sala_abre` (cerrojo grave + doble campana 587/880 Hz), `sala_cruza` (paso de umbral), `sala_pagina` (barrido de papel panoramizado según `side` en `out`/`in`; `music.roomCard(true/false)` cierra el paso bajo del metal a 900 Hz mientras dura la ficha), `sala_entra` (asiento en sala nueva), `sala_sigue` (sirena policial acercándose).
-- **Lechos y sucesos de sala (`music.js` + `sfx.js`)**: `oficinas` (`sala_telefono`, `sala_teclado`, `sala_fotocopia`), `congreso` (`sala_campana`, `sala_rumor`), `banco` (`sala_turno`, `sala_monedas`), `plato` (`sala_aplausos`, `sala_cartel`). Cada uno tiene versión realista en azul y versión distorsionada/oscura en rojo.
+- **Atmósferas diferenciadas por círculo (`music.setRoom(id, info)`)**: reconoce las **10 salas del descenso** (`calle`, `limbo`, `lujuria`, `gula`, `avaricia`, `ira`, `herejia`, `violencia`, `fraude`, `cocito`) más los **alias legados** (`oficinas→limbo`, `plato→lujuria`, `banco→avaricia`, `congreso→fraude`). Cada una tiene lecho ambiental propio en azul y en rojo (`busAmbiente`, atenuado durante el jefe y en éxtasis, y silenciado en `'death'`/`'victory'`):
 
-### 4.16 Ataques bestiales, tanqueta, horda y éxtasis
+| Círculo | ID | Alias | Suelo metal (`tier` / `u`) | Atmósfera sonora (azul / rojo) |
+|---:|---|---|---:|---|
+| 0 | `calle` | — | 0 / 0,00 | Callejón / vestíbulo base (aire urbano / zumbido oscuro) |
+| 1 | `limbo` | `oficinas` | 0 / 0,45 | Susurro y dron espectral hueco en quinta |
+| 2 | `lujuria` | `plato` | 1 / 0,00 | Viento arremolinado con filtros resonantes barridos |
+| 3 | `gula` | — | 1 / 0,55 | Llovizna y ruido frío denso y grave |
+| 4 | `avaricia` | `banco` | 2 / 0,00 | Resonancia metálica y tintineo oscuro |
+| 5 | `ira` | — | 2 / 0,55 | Hervor turbio del Estigia y pulso rítmico contenido |
+| 6 | `herejia` | — | 3 / 0,00 | Crepitar grave de llamas y armónicos ardientes |
+| 7 | `violencia` | — | 3 / 0,60 | Latido pesado y subgrave sanguinolento |
+| 8 | `fraude` | `congreso` | 4 / 0,25 | Disonancia de tritono y zumbido tenso |
+| 9 | `cocito` | — | 4 / 0,80 | Viento helado cristalino y subgrave abisal |
+
+- **Fenómenos de los Círculos (`src/audio/sfx.js` + `src/sfxgate.js`)**:
+  - `infierno_viento` (ráfaga resonante de Lujuria, puerta `0,35 s`)
+  - `infierno_granizo` (impacto frío de granizo de Gula, puerta `0,08 s`)
+  - `infierno_roca` (retumbo rodante dorado y tintineo de Avaricia, puerta `0,18 s`)
+  - `infierno_fuego` (llamarada y chispas de Herejía, puerta `0,16 s`)
+  - `infierno_geiser` (erupción burbujeante de Ira/Violencia, puerta `0,20 s`)
+  - `infierno_hielo` (crujido y fractura cristalina de Cocito, puerta `0,14 s`)
+
+### 4.16 Ataques bestiales, tanqueta, horda, éxtasis y Jefe Final
 
 - **Congelación de la música (`busBestia`)**: durante la carga de `hostia` y `bomba` (y la tensión de `matanza`), `frz` cierra el mundo a 300–1100 Hz; los sonidos bestiales salen por `busBestia` (directo a `maestro`, sin pasar por `frz`) y la suelta (`bestial_hostia`, `bestial_bomba`, `bestial_matanza_fin`) devuelve la música de golpe.
 - **Recetas**: `ira_llena` (aviso de sello lleno), `ira_aviso` (cuenta atrás 3-2-1 ascendente), `bestial_pulsa`, `bestial_hostia_carga` / `bestial_hostia` / `bestial_hostia_fin`, `bestial_bomba_carga` / `bestial_bomba` / `bestial_lluvia` / `bestial_bomba_fin`, `bestial_matanza_carga` / `bestial_matanza_salto` (tono creciente con `i/n`) / `bestial_matanza_golpe` / `bestial_matanza_fin`, `tanqueta_fuera` y `tanqueta_vuelve`.
 - **Horda y modo negro**: `horda_marcha`, `horda_estampida`, `horda_corro` y `extasis_golpe`.
+- **Jefe Final Lucifer y Victoria (`src/audio/sfx.js` + `src/sfxgate.js`)**:
+  - `boss_entra` (presencia abisal, trompa de tritono, viento glacial y campana al aparecer Lucifer en Cocito; `bed: true`, puerta `1,0 s`)
+  - `boss_aviso` (telégrafo agudo metálico y doble ping de tritono nítido antes del ataque; `prio 2`, puerta `0,18 s`)
+  - `boss_ataque` (disparo/descarga infernal con chasquido, golpe grave y sierra descendente; `prio 2`, puerta `0,10 s`)
+  - `boss_golpe` (impacto pesado al herir al jefe: subgrave, fractura metálica/hielo y carne; puerta corta `0,065 s` para ráfagas rápidas sin saturar)
+  - `boss_fase` (cambio de fase dramático con onda subgrave, acorde de tritono ascendente y estallido; `bed: true`, puerta `0,8 s`)
+  - `boss_muerte` (colapso de 5 estallidos crecientes y eco infernal descendente; `bed: true`, puerta `1,5 s`)
+  - `victoria` (campana y acorde angelical abierto en Mi mayor con brillo estelar; `bed: true`, puerta `1,5 s`)
 
 ## 5. Mezcla
 
@@ -811,7 +852,7 @@ Medido, no estimado: escenas guionizadas renderizadas con `OfflineAudioContext` 
 |---|---:|---:|---:|---:|---:|---|
 | Portada, primera visita (prensa + coro, nocturno después) | 1,00 | −16,4 / −1,6 | −20,8 | −14,6 | 0 % / 0 % | El golpe y el coro; el nocturno entra al acabar |
 | Portada con nocturno sonando (agachado −14 dB) | 1,00 | −15,3 / −1,8 | −19,2 | −13,9 | 5,7 % / 0 % | Igual |
-| Paseo (0–12,6 s, con ruptura al final) | 1,00 × nivel de 3.2 | −14,2 / −2,0 | −15,4 | −17,4 | 0,6 % / 0 % | Al principio el piano; al final latido y tráfico |
+| Paseo con ruptura (medición histórica anterior al recorte a 8,4 s) | 1,00 × nivel de 3.2 | −14,2 / −2,0 | −15,4 | −17,4 | 0,6 % / 0 % | Al principio el piano; al final latido y tráfico |
 | Ruptura (escena de 4 s) | 0 → 1,20 en R+470 | −14,0 / −1,7 | −19,2 | −9,4 | 7,0 % / 0 % | Subgrave, subida de ruido, cuerda |
 | Rojo, busca 0, 20 s de combate | 1,20 | −15,4 / −1,3 | −18,8 | −16,8 | 38 % / 2,8 % | Bajas +8,6 dB sobre la música en 1–5 kHz |
 | Rojo, busca 3, policía, armas | 1,36 | −14,1 / −1,2 | −16,9 | −16,6 | 44 % / 4,1 % | Bajas +6,7 dB en 1–5 kHz |
@@ -882,8 +923,8 @@ Regla de fondo: lo que avisa de un daño inminente y lo que confirma una muerte 
 
 | Evento de DESIGN | Tiempo | Audio |
 |---|---|---|
-| Paseo: tráfico / timbre / latido / claxon / duplicar | 2 / 4 / 6 / 8 / 10 s | 4.10 |
-| Paseo: cortar sonido | 11,6 s | Corte en 5 ms, 400 ms de silencio |
+| Paseo: tráfico / timbre / latido / claxon / duplicar | 1,4 / 2,8 / 4,2 / 5,6 / 7 s | 4.10 |
+| Paseo: cortar sonido | 8,12 s | Corte en 5 ms, 280 ms de silencio |
 | Ruptura | 480 ms; sobreimpresión 180–270 ms | Secuencia de 3.3; el metal entra en R+480 = cero del reloj rojo |
 | Alta en trama | 0,35 s | Sonidos de alta, 300–350 ms |
 | Recarga de ataque | 0,32 s; 0,23 en frenesí | Un `golpe` o una pila de baja por ataque |

@@ -99,7 +99,8 @@ export const STREET = {
   id: 'calle',
   mix: SPAWN.brackets.map(([t, w]) => [t, { A: w[0], B: w[1], C: w[2], D: w[3] }]),
 };
-const D = { next: SPAWN.first, groupNext: HORDE.group.first, avalancheT: 0, avalancheEdge: 0, gid: 1, table: STREET, force: 0, queue: [], groups: new Map() };
+const D = { next: SPAWN.first, groupNext: HORDE.group.first, avalancheT: 0, avalancheEdge: 0, gid: 1, table: STREET, force: 0, circle: 0, queue: [], groups: new Map() };
+export function setCircle(n) { D.circle = clamp((n | 0), 0, 9); }
 export function setSpawnTable(t) {
   D.table = t && t.mix ? t : STREET;
   clearGroups();
@@ -110,7 +111,7 @@ export function setSpawnTable(t) {
 export const spawnTable = () => D.table;
 export function reset() {
   clearGroups();
-  D.next = SPAWN.first; D.groupNext = HORDE.group.first; D.avalancheT = 0; D.avalancheEdge = 0; D.gid = 1; D.force = 0;
+  D.next = SPAWN.first; D.groupNext = HORDE.group.first; D.avalancheT = 0; D.avalancheEdge = 0; D.gid = 1; D.force = 0; D.circle = 0;
   D.table = STREET;
   grid.list.length = 0; grid.cols = grid.rows = 0;
 }
@@ -139,14 +140,20 @@ function defOf(T, type) {
   const d = (T.defs && T.defs[type]) || CIVIL[type] || CIVIL.A;
   return { ...d, type: d.ai || (CIVIL[type] ? type : 'A') };
 }
-// Tope de civiles vivos: el de la tabla para el nivel de busca, creciendo con el reloj rojo al empezar.
+// Tope de civiles vivos: el de la tabla para el nivel de busca, escalado por círculo (0..9).
 export function cap(flight = world.phase !== 'red') {
   if (D.force) return D.force;
-  const c = (D.table.cap || HORDE.cap)[Math.min(5, world.level)];
-  if (!flight && world.phase === 'red' && (ecstasy.active || ecstasy.charge >= ECSTASY.warnAt)) {
-    return Math.min(92, c + ECSTASY.capBonus);
+  const isBossArena = D.circle === 9 || D.table.id === 'cocito';
+  if (isBossArena) {
+    if (!flight && world.phase === 'red' && (ecstasy.active || ecstasy.charge >= ecstasy.avalancheAt)) return 22;
+    return 14;
   }
-  return Math.min(c, Math.floor(HORDE.ramp.from + HORDE.ramp.per * world.t));
+  const base = (D.table.cap || HORDE.cap)[Math.min(5, world.level)];
+  const c = Math.min(78, base + D.circle * 3);
+  if (!flight && world.phase === 'red' && (ecstasy.active || ecstasy.charge >= ecstasy.avalancheAt)) {
+    return Math.min(96, c + ECSTASY.capBonus);
+  }
+  return Math.min(c, Math.floor(HORDE.ramp.from + D.circle * 2 + HORDE.ramp.per * world.t));
 }
 export function civilCount() { let n = 0; for (const e of world.ents) if (e.alive && e.kind === 'civil') n++; return n; }
 const queued = () => { let n = 0; for (const q of D.queue) n += q.n; return n; };
@@ -154,7 +161,16 @@ const queued = () => { let n = 0; for (const q of D.queue) n += q.n; return n; }
 function make(T, type, x, y) {
   const def = defOf(T, type), e = E.make('civil', def, x, y);
   e.ctype = type; e.rk = def.rk || type; // rk: tipo de la sala (rooms.js)
-  E.face(e, world.player.x - x, world.player.y - y, 0, true);
+  if (world.player) E.face(e, world.player.x - x, world.player.y - y, 0, true);
+  return e;
+}
+export function spawnMinion(x, y, type = null) {
+  const T = D.table;
+  const chosen = type || pickType(T, world.t);
+  const e = make(T, chosen, x, y);
+  confine(e);
+  e.entering = SPAWN.entry * 0.7;
+  sfx('alta_' + e.type, { x: e.x, y: e.y, type: e.type });
   return e;
 }
 const EDGE_IN = { N: [0, 1], S: [0, -1], W: [1, 0], E: [-1, 0] };
@@ -227,19 +243,21 @@ export function directorStep(dt, flight) {
     const available = Math.min(q.n, limit - civilCount());
     if (available > 0) q.fn(available);
   }
+  const isBossArena = D.circle === 9 || T.id === 'cocito';
+  const pace = isBossArena ? 1.35 : 1 / (1 + D.circle * 0.05);
   if (t >= D.next) {
     if (civilCount() + queued() < limit) spawnOne(T, flight);
-    const k = HORDE.trickle; D.next = t + Math.max(k.min, k.base - k.slope * t);
+    const k = HORDE.trickle; D.next = t + Math.max(k.min, (k.base - k.slope * t) * pace);
   }
   if (t >= D.groupNext) {
-    const g = HORDE.group; D.groupNext = t + Math.max(g.min, g.base - g.slope * t);
-    const room = limit - civilCount() - queued(), n = Math.min(room, Math.floor(HORDE.size.base + HORDE.size.per * t), HORDE.size.max);
+    const g = HORDE.group; D.groupNext = t + Math.max(g.min, (g.base - g.slope * t) * pace);
+    const room = limit - civilCount() - queued(), n = Math.min(room, Math.floor(HORDE.size.base + D.circle * 0.5 + HORDE.size.per * t), HORDE.size.max);
     const form = pickForm(T, t, flight);
-    if (form && n >= 4) spawnGroup(form, { n, flight });
+    if (!isBossArena && form && n >= 4) spawnGroup(form, { n, flight });
   }
   if (!flight && world.phase === 'red') {
     const activeRush = ecstasy.active && ecstasy.t < ECSTASY.time - 0.75;
-    const preRush = !ecstasy.active && ecstasy.charge >= ECSTASY.warnAt;
+    const preRush = !ecstasy.active && ecstasy.charge >= ecstasy.avalancheAt;
     if (activeRush || preRush) {
       const rate = activeRush ? ECSTASY.activeRate : ECSTASY.preRate;
       const entering = activeRush ? 0.12 : 0.16;

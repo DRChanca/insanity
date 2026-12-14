@@ -16,6 +16,8 @@ import * as Pz from './police.js';
 import * as G from './gore.js';
 import * as H from './horde.js';
 import * as L from './loot.js';
+import * as Boss from './boss.js';
+import * as J from './juice.js';
 import { S as ecstasy } from './ecstasy.js';
 import { kills, hurtEnemy, shake } from './combat.js';
 import { sfx } from './sfxgate.js';
@@ -45,6 +47,8 @@ export function check() {
     S.stamp = { i, t: 0 };
     sfx('poder_sello', { tier: i + 1, key: T[i].key, name: T[i].name });
     music.power?.(i + 1);
+    if (world.player) J.ring(world.player.x, world.player.y, 120, { r0: 12, dur: 0.4, color: 'gold' });
+    J.punch(7);
   }
 }
 // Depuración: escalón directo.
@@ -65,19 +69,24 @@ export function lungeStep(dt) {
   if (S.lunge) return lungeMove(dt);
   if (!has('acometida') || S.lungeCd > 0 || p.cd > 0 || p.push) return false;
   const range = strikeParams().range;
-  let best = null, bd = Infinity;
+  let best = null, bd = Infinity, isBoss = false;
   for (const e of H.gather(p.x, p.y, K.reach + 20)) {
     if (e.entering > 0) continue;
     const d = Math.hypot(e.x - p.x, e.y - p.y);
     if (d <= range + 2) return false;                  // alguien a tiro: golpea, no embiste
     if (d > K.reach || d >= bd) continue;
     if (e.tier === 3 && Pz.shielded(e, p.x, p.y)) continue; // contra un escudo de frente, no
-    best = e; bd = d;
+    best = e; bd = d; isBoss = false;
+  }
+  if (Boss.active() && Boss.S.alive) {
+    const d = Math.hypot(Boss.S.x - p.x, Boss.S.y - p.y);
+    if (d <= range + Boss.S.r + 2) return false;
+    if (d <= K.reach + Boss.S.r && d - Boss.S.r < bd) { best = Boss.S; bd = d; isBoss = true; }
   }
   if (!best) return false;
   // El mando manda: si el pulgar empuja lejos del objetivo (huir), no hay embestida.
   if (joy.active && joy.mag > 0.2) { const a = Math.atan2(best.y - p.y, best.x - p.x), j = Math.atan2(joy.dy, joy.dx); if (Math.abs(angDiff(a, j)) > K.aim) return false; }
-  S.lunge = { e: best, t: 0, x0: p.x, y0: p.y };
+  S.lunge = { e: best, t: 0, x0: p.x, y0: p.y, boss: isBoss };
   S.lungeCd = K.cd;
   sfx('poder_acometida', { x: p.x, y: p.y, d: bd });
   return lungeMove(dt);
@@ -86,14 +95,15 @@ function lungeMove(dt) {
   const p = world.player, K = POWERS.acometida, l = S.lunge, e = l.e;
   l.t += dt;
   if (!e.alive || l.t > 0.4) { S.lunge = null; return false; }
+  const stop = l.boss ? K.stop + Boss.S.r : K.stop;
   const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1, step = K.speed * dt;
-  const go = Math.min(step, Math.max(0, d - K.stop));
+  const go = Math.min(step, Math.max(0, d - stop));
   const ox = p.x, oy = p.y;
   p.x += dx / d * go; p.y += dy / d * go; confine(p);
   E.face(p, dx, dy, 0, true); E.gait(p, K.speed, PLAYER.speed, dt);
   G.tread(p, Math.hypot(p.x - ox, p.y - oy));
   if ((S.ghostT -= dt) <= 0) { S.ghostT = 0.028; ghost(p); }
-  if (d - go <= K.stop + 0.5) { S.lunge = null; p.cd = 0; } // llega: el golpe sale en este mismo paso
+  if (d - go <= stop + 0.5) { S.lunge = null; p.cd = 0; } // llega: el golpe sale en este mismo paso
   return true;
 }
 function ghost(p) {
@@ -116,6 +126,14 @@ export function pierce(dir, dmg, range, killed, id) {
     any = true; far = Math.max(far, t);
     if (r) killed.push({ ...r, d: t });
   }
+  if (Boss.active() && Boss.S.alive && Boss.S._hit !== id) {
+    const t = (Boss.S.x - p.x) * ux + (Boss.S.y - p.y) * uy;
+    if (t > 0 && t <= len + Boss.S.r && Math.abs((Boss.S.x - p.x) * uy - (Boss.S.y - p.y) * ux) <= K.width + Boss.S.r) {
+      Boss.S._hit = id;
+      Boss.hurt(dmg * 1.15, p.x, p.y, 'lanza');
+      any = true; far = Math.max(far, t);
+    }
+  }
   if (S.strokes.length > 6) S.strokes.shift();
   S.strokes.push({ x: p.x, y: p.y, dir, len: any ? Math.max(far + 22, range + 30) : len, t: 0, hit: any });
   if (any) sfx('poder_lanza', { x: p.x, y: p.y });
@@ -135,7 +153,8 @@ export function onFrenzy() {
 // ── VI · ESPEJO: la bala que toca al jugador en frenesí vuelve al tirador ──
 export function reflect(b) {
   if (!has('espejo') || !world.frenzy || b.player) return false;
-  const K = POWERS.espejo, o = b.owner && b.owner.alive ? b.owner : null;
+  const K = POWERS.espejo;
+  const o = b.boss && Boss.active() && Boss.S.alive ? Boss.S : (b.owner && b.owner.alive ? b.owner : null);
   let a = o ? Math.atan2(o.y - b.y, o.x - b.x) : b.a + PI;
   a += (E.random() * 2 - 1) * K.spread;
   const sp = Math.hypot(b.vx, b.vy) * K.speed;
@@ -174,6 +193,10 @@ export function step(dt) {
         const r = hurtEnemy(e, K.dmg, w.x, w.y, { knock: K.knock });
         if (r) dead.push({ ...r, d, variant: 'desgarro', side: e.id % 2 ? 1 : -1 });
       }
+      if (!w.hitBoss && Boss.active() && Boss.S.alive && Math.hypot(Boss.S.x - w.x, Boss.S.y - w.y) <= w.r + Boss.S.r) {
+        w.hitBoss = true;
+        Boss.hurt(K.dmg * 1.8, w.x, w.y, 'trueno');
+      }
       if (dead.length) kills(dead, { from: w, fling: 1.25, lod: i => (i < 6 ? 1 : 0.6) });
       if (w.r >= K.R) w.done = true;
     }
@@ -191,6 +214,10 @@ export function step(dt) {
       const imp = (e._auraT = (e._auraT || 0) + dt) > 0.14; if (imp) e._auraT = 0;
       const r = hurtEnemy(e, K.dps * dt, p.x, p.y, { impact: imp });
       if (r) dead.push({ ...r, d, variant: 'desgarro', side: e.id % 2 ? 1 : -1 });
+    }
+    if (Boss.active() && Boss.S.alive && Math.hypot(Boss.S.x - p.x, Boss.S.y - p.y) <= p.r + Boss.S.r + K.reach) {
+      touching++;
+      Boss.hurt(K.dps * dt, p.x, p.y, 'aura');
     }
     if (touching) { S.auraHit = 0.12; sfx('poder_aura', { x: p.x, y: p.y, n: touching }); } else if (S.auraHit > 0) S.auraHit -= dt;
     if (dead.length) kills(dead, { lod: () => K.lod, fling: 1.2 });

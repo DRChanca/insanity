@@ -22,6 +22,8 @@ import * as Pw from '../powers.js';
 import * as L from '../loot.js';
 import * as B from '../bestial.js';
 import * as H from '../horde.js';
+import { S as boss } from '../boss.js';
+import { S as juice } from '../juice.js';
 import { SERIF, SANS } from '../hud.js';
 import { PI, TAU, clamp, clamp01 } from '../util.js';
 
@@ -484,30 +486,34 @@ export function bestialScreen(c, pal, t, S) {
 // ════════════════════════════ HUD del combate ════════════════════════════
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 // Sello de poder: 1 s bajo la banda del HUD, con doble registro al entrar.
-function powerStamp(c, pal) {
+function powerStamp(c, pal, northOpen) {
   const st = Pw.S.stamp; if (!st) return;
   const T = Pw.tiers[st.i], P = PALS[pal], u = st.t, dur = POWERS.stamp;
   const k = !view.reduced && u < 0.09 ? 1 + 0.12 * (1 - u / 0.09) : 1, a = u > dur - 0.25 ? clamp01(1 - (u - (dur - 0.25)) / 0.35) : 1;
-  const x = W / 2, y = world.player.y < view.T + 195 ? view.H * 0.56 : view.T + 132;
+  // Dejar libre la puerta norte y la cartela de racha, incluso si ambas llegan en el mismo golpe.
+  const top = view.T + (northOpen ? 174 : boss.active ? 148 : 126);
+  const x = W / 2, y = juice.banner
+    ? (world.player.y < view.H * 0.6 ? view.H * 0.84 : top + 90)
+    : (world.player.y < top + 75 ? view.H * 0.56 : top);
   c.save(); c.translate(x, y); c.rotate(-0.05); c.scale(k, k); c.globalAlpha = a;
   const draw = (dx, dy, col) => {
     c.fillStyle = P.paper; c.fillRect(-118 + dx, -27 + dy, 236, 54);
     c.strokeStyle = col; c.lineWidth = 2.2; c.strokeRect(-118 + dx, -27 + dy, 236, 54); c.lineWidth = 0.8; c.strokeRect(-113 + dx, -22 + dy, 226, 44);
-    txt(c, 'PODER ' + ROMAN[st.i] + ' · ' + T.at + ' BAJAS', dx, -9 + dy, 'bold 8px ' + SANS, col, 'center', 1.6);
+    txt(c, 'POTESTAS ' + ROMAN[st.i] + ' · ' + T.at + ' CAEDES', dx, -9 + dy, 'bold 8px ' + SANS, col, 'center', 1.6);
     txt(c, T.name, dx, 13 + dy, 'bold 24px ' + SERIF, col, 'center', 0.5);
   };
   if (u < 0.12 && !view.reduced) { c.globalAlpha = a * 0.45; draw(3, -2, P.ink); c.globalAlpha = a; }
   draw(0, 0, P.dark);
-  txt(c, T.line, 0, 40, 'italic 15px ' + SERIF, P.dark);
+  txtR(c, T.line, 0, 40, 'italic 15px ' + SERIF, P.dark);
   c.restore();
 }
-// Escalones ganados: siete marcas junto a VIDA.
+// Escalones ganados: siete marcas junto a VITA.
 function powerPips(c, pal) {
   const n = Pw.tier(); if (!n) return;
   const P = PALS[pal], y = view.T + 18, x0 = view.L + 79;
   for (let i = 0; i < 7; i++) { const x = x0 + i * 6; c.fillStyle = P.dark; if (i < n) c.fillRect(x, y, 5, 5); else { c.fillRect(x, y, 5, 0.8); c.fillRect(x, y + 4.2, 5, 0.8); c.fillRect(x, y, 0.8, 5); c.fillRect(x + 4.2, y, 0.8, 5); } }
 }
-// Ira: regla al pie de la página, en tinta de botín (la LOCURA va arriba).
+// Ira: regla al pie de la página, en tinta de botín (la INSANIA va arriba).
 function rageRule(c, pal, t) {
   const r = B.S.rage, full = B.S.ready, x0 = view.L + 16, x1 = 374 - view.R, y = view.H - view.B - 9;
   if (r <= 0 && !full) return;
@@ -515,15 +521,17 @@ function rageRule(c, pal, t) {
   c.fillStyle = SHADE; c.fillRect(x0, y + 1, x1 - x0, 0.8);
   const blink = !view.reduced && full && Math.floor(t * 8) % 2;
   if (!blink) { c.fillStyle = full ? INK : SHADE; c.fillRect(x0, y, (x1 - x0) * Math.min(1, r || (full ? 1 : 0)), 3); if (full) { c.fillStyle = SHADE; c.fillRect(x0, y + 2.4, x1 - x0, 0.6); } }
-  txt(c, full ? 'IRA · ' + ({ hostia: 'JUICIO', bomba: 'BOMBA', matanza: 'MATANZA' })[B.nextKind()] : 'IRA', x1, y - 3, 'bold 8px ' + SANS, SHADE, 'right', 0.8);
+  txt(c, full ? 'IRA · ' + ({ hostia: 'IVDICIVM', bomba: 'FVLMEN', matanza: 'STRAGES' })[B.nextKind()] : 'IRA', x1, y - 3, 'bold 8px ' + SANS, SHADE, 'right', 0.8);
 }
 // Efectos del botín activos: insignias con segundos, bajo la banda.
-function lootBadges(c, pal) {
+function lootBadges(c, pal, northOpen) {
   const S = L.S, list = [];
-  if (S.x2 > 0) list.push('PUNTOS ×2 · ' + Math.ceil(S.x2));
-  if (S.furia > 0) list.push('FURIA · ' + Math.ceil(S.furia));
+  if (S.x2 > 0) list.push('PVNCTA ×2 · ' + Math.ceil(S.x2));
+  if (S.furia > 0) list.push('FVROR · ' + Math.ceil(S.furia));
+  if (S.iman > 0) list.push('MAGNES · ' + Math.ceil(S.iman));
   if (!list.length) return;
-  const y = view.T + 110, gap = 10, f = 'bold 10px ' + SANS;
+  // Con salida norte, dejar libres la flecha y el destino.
+  const y = northOpen ? view.H - view.B - 46 : view.T + (boss.active ? 112 : 90), gap = 10, f = 'bold 10px ' + SANS;
   c.font = f; const ws = list.map(s => c.measureText(s).width + 16), tot = ws.reduce((a, b) => a + b, 0) + gap * (ws.length - 1);
   let x = W / 2 - tot / 2;
   list.forEach((s, i) => {
@@ -531,8 +539,8 @@ function lootBadges(c, pal) {
     txt(c, s, x + ws[i] / 2, y, f, '#072C20', 'center', 0.6); x += ws[i] + gap;
   });
 }
-export function combatHUD(c, pal, t) {
+export function combatHUD(c, pal, t, northOpen = false) {
   rageRule(c, pal, t);
-  if (world.phase === 'red') { powerPips(c, pal); powerStamp(c, pal); }
-  if (!Pw.S.stamp || world.phase !== 'red') lootBadges(c, pal);
+  if (world.phase === 'red') { powerPips(c, pal); powerStamp(c, pal, northOpen); }
+  if (!Pw.S.stamp || world.phase !== 'red') lootBadges(c, pal, northOpen);
 }

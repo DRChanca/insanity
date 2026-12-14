@@ -5,15 +5,16 @@ import { UI } from './config.js';
 import { view } from './view.js';
 import { loadName, saveName } from './storage.js';
 
-const periods = { day: 'Hoy', week: 'Semana', all: 'Siempre' };
+const periods = { day: 'Hodie', week: 'Hebdomas', all: 'Semper' };
 const fmt = new Intl.NumberFormat('es-ES');
 const nameErrors = {
-  short: 'Escribe al menos 3 caracteres.',
-  long: 'El alias admite hasta 12 caracteres.',
-  chars: 'Usa letras latinas, cifras, espacios, puntos, apóstrofos o guiones.',
-  letter: 'El alias necesita al menos una letra.',
-  banned: 'Elige otro alias.',
+  short: 'Scribe saltem tres litteras.',
+  long: 'Agnomen duodecim litteras non excedit.',
+  chars: 'Litteris Latinis, numeris, spatiis, punctis, apostrophis aut lineolis utere.',
+  letter: 'Agnomen saltem unam litteram requirit.',
+  banned: 'Aliud agnomen elige.',
 };
+const invalidName = error => Object.values(nameErrors).includes(error);
 const configured = Boolean(RANKING.url && RANKING.key);
 const debug = new URLSearchParams(location.search).has('debug');
 const storageKey = 'insanity.ranking.v1';
@@ -81,7 +82,7 @@ async function loadBoard(run, period, refresh = false) {
     const args = { p_period: period, p_limit: 20 };
     if (profile.name) args.p_device = profile.device;
     const board = await rpc('get_ranking', args);
-    if (!Array.isArray(board?.top)) throw new Error('Ranking incompleto');
+    if (!Array.isArray(board?.top)) throw new Error('Ordo imperfectus');
     entry.data = board;
   } catch {
     entry.failed = true;
@@ -128,17 +129,17 @@ async function publish(run, name) {
         if (run.period !== 'day') loadBoard(run, run.period, true);
       }
     } else if (answer.reason === 'name') {
-      run.error = nameErrors[answer.detail] || 'Elige otro alias.';
+      run.error = nameErrors[answer.detail] || 'Aliud agnomen elige.';
       if (ui?.sheet.hidden) run.quickEditing = true;
       else run.editing = true;
     } else if (answer.reason === 'rate' || answer.reason === 'closed') {
-      run.error = answer.reason === 'rate' ? 'Demasiados envíos. Inténtalo más tarde.' : 'Los envíos están en pausa.';
+      run.error = answer.reason === 'rate' ? 'Nimis multa missa. Postea iterum tempta.' : 'Missiones intermissae sunt.';
       run.retry = true;
     } else {
-      run.error = 'Esta partida no se ha podido clasificar.';
+      run.error = 'Haec certatio in ordinem referri non potuit.';
     }
   } catch {
-    run.error = 'No se pudo conectar con el ranking.';
+    run.error = 'Cum ordine mundi coniungi non potuit.';
     run.retry = true;
   } finally {
     run.sending = false;
@@ -157,45 +158,45 @@ function buildUI() {
     <div class="ranking-inline">
       <p class="ranking-summary" role="status"></p>
       <form class="ranking-quick" hidden>
-        <input type="text" class="ranking-quick-input" placeholder="Pon tu nombre para el récord"
+        <input type="text" class="ranking-quick-input" placeholder="Nomen tuum apici inscribe"
           autocomplete="nickname" autocapitalize="words" spellcheck="false" maxlength="24"
-          aria-label="Nombre para el récord">
-        <button type="submit" class="ranking-quick-save">Guardar</button>
+          aria-label="Nomen apicis" aria-describedby="ranking-quick-error" enterkeyhint="done">
+        <button type="submit" class="ranking-quick-save">Serva</button>
       </form>
-      <p class="ranking-quick-error" role="alert" hidden></p>
+      <p id="ranking-quick-error" class="ranking-quick-error" role="alert" hidden></p>
       <div class="ranking-who" hidden>
         <span class="ranking-who-label"></span>
-        <button type="button" class="ranking-who-edit">Cambiar nombre</button>
+        <button type="button" class="ranking-who-edit">Muta nomen</button>
       </div>
     </div>
     <section class="ranking-sheet" aria-labelledby="insanity-ranking-title" hidden>
       <header>
-        <h2 id="insanity-ranking-title">Ranking global</h2>
-        <button type="button" class="ranking-close">Cerrar</button>
+        <h2 id="insanity-ranking-title">Ordo mundi</h2>
+        <button type="button" class="ranking-close">Claude</button>
       </header>
-      <p class="ranking-send-status" role="status"></p>
+      <p id="ranking-send-status" class="ranking-send-status" role="status"></p>
       <div class="ranking-tools">
-        <button type="button" class="ranking-edit" hidden>Cambiar alias</button>
-        <button type="button" class="ranking-resend" hidden>Volver a enviar</button>
+        <button type="button" class="ranking-edit" hidden>Muta agnomen</button>
+        <button type="button" class="ranking-resend" hidden>Iterum mitte</button>
       </div>
       <form class="ranking-form" hidden>
-        <label for="insanity-ranking-name">Alias público</label>
+        <label for="insanity-ranking-name">Agnomen publicum</label>
         <div class="ranking-field">
           <input id="insanity-ranking-name" type="text" autocomplete="nickname" autocapitalize="words"
-            spellcheck="false" maxlength="24" aria-describedby="insanity-ranking-name-help">
-          <button type="submit" class="ranking-save">Publicar</button>
+            spellcheck="false" maxlength="24" enterkeyhint="done" aria-describedby="insanity-ranking-name-help ranking-send-status">
+          <button type="submit" class="ranking-save">Publica</button>
         </div>
-        <p id="insanity-ranking-name-help">De 3 a 12 caracteres. Tus próximas marcas se enviarán con este alias.</p>
+        <p id="insanity-ranking-name-help">A tribus ad duodecim litteras. Proximi apices hoc agnomine mittentur.</p>
       </form>
-      <div class="ranking-periods" role="group" aria-label="Periodo">
-        <button type="button" data-period="day">Hoy</button>
-        <button type="button" data-period="week">Semana</button>
-        <button type="button" data-period="all">Siempre</button>
+      <div class="ranking-periods" role="group" aria-label="Tempus">
+        <button type="button" data-period="day">Hodie</button>
+        <button type="button" data-period="week">Hebdomas</button>
+        <button type="button" data-period="all">Semper</button>
       </div>
       <p class="ranking-board-status" role="status"></p>
-      <button type="button" class="ranking-reload" hidden>Actualizar clasificación</button>
-      <table aria-label="Clasificación" hidden>
-        <thead><tr><th scope="col">Puesto</th><th scope="col">Alias</th><th scope="col">Puntos</th></tr></thead>
+      <button type="button" class="ranking-reload" hidden>Renova ordinem</button>
+      <table aria-label="Ordo" hidden>
+        <thead><tr><th scope="col">Locus</th><th scope="col">Agnomen</th><th scope="col">Puncta</th></tr></thead>
         <tbody></tbody>
       </table>
       <p class="ranking-me" hidden></p>
@@ -219,6 +220,13 @@ function buildUI() {
       'contextmenu', 'selectstart', 'dragstart', 'gesturestart', 'gesturechange', 'dblclick']) {
       target.addEventListener(event, e => e.stopPropagation());
     }
+  }
+  for (const field of [elements.quickInput, elements.input]) {
+    field.addEventListener('input', () => {
+      if (!invalidName(active.error)) return;
+      active.error = '';
+      render(active);
+    });
   }
   elements.quickEdit.addEventListener('click', () => {
     active.quickEditing = true;
@@ -289,18 +297,18 @@ function render(run) {
   const dayBoard = run.boards.day?.data;
   const today = dayBoard ? dayBoard.me : run.today;
   const leader = dayBoard?.top[0];
-  const standing = row => `puesto ${fmt.format(row.rank)} de ${fmt.format(row.total)}`;
+  const standing = row => `locus ${fmt.format(row.rank)} ex ${fmt.format(row.total)}`;
   const summary = today
-    ? 'Hoy · Tu mejor marca · ' + standing(today)
-    : leader ? `Hoy · ${leader.name} lidera con ${fmt.format(leader.score)} puntos` : '';
-  const status = !configured ? 'Ranking no disponible.'
-    : run.sending ? 'Enviando al ranking…'
+    ? 'Hodie · Apex tuus · ' + standing(today)
+    : leader ? `Hodie · ${leader.name} ducit cum ${fmt.format(leader.score)} punctis` : '';
+  const status = !configured ? 'Ordo mundi non praesto est.'
+    : run.sending ? 'Ad ordinem mittitur…'
     : run.error ? run.error
-    : debug ? 'Modo de depuración · partida sin envío.'
-    : run.score <= 0 ? 'La clasificación empieza a partir de 1 punto.'
-    : run.saved?.improved?.day ? 'Nueva mejor marca de hoy.'
-    : run.saved ? 'Partida registrada.'
-    : 'Firma tu partida para clasificarte.';
+    : debug ? 'Modus probationis · certatio non mittitur.'
+    : run.score <= 0 ? 'Ordo ab uno puncto incipit.'
+    : run.saved?.improved?.day ? 'Novus apex hodiernus.'
+    : run.saved ? 'Certatio inscripta.'
+    : 'Certationem tuam subscribe ut in ordinem referaris.';
   ui.summary.textContent = run.error || run.sending ? status : summary || status;
   ui.inline.hidden = !ui.sheet.hidden;
   if (!ui.inline.hidden) {
@@ -308,18 +316,21 @@ function render(run) {
     const showQuick = !hasName || Boolean(run.quickEditing);
     ui.quickForm.hidden = !showQuick;
     ui.quickInput.disabled = ui.quickSave.disabled = Boolean(run.sending);
-    ui.quickInput.placeholder = run.result?.newBest ? '¡Nuevo récord! Pon tu nombre' : 'Pon tu nombre para el récord';
-    ui.quickSave.textContent = canSubmit(run) && !run.saved ? 'Publicar' : 'Guardar';
+    ui.quickInput.placeholder = 'Nomen · 3–12 litterae';
+    ui.quickSave.textContent = canSubmit(run) && !run.saved ? 'Publica' : 'Serva';
     ui.quickError.hidden = !showQuick || !run.error;
+    ui.summary.hidden = !ui.quickError.hidden;
+    ui.quickInput.setAttribute('aria-invalid', String(invalidName(run.error)));
     ui.quickError.textContent = showQuick && run.error ? run.error : '';
     ui.who.hidden = showQuick;
-    if (!showQuick) ui.whoLabel.textContent = 'Récord a nombre de ' + profile.name;
+    if (!showQuick) ui.whoLabel.textContent = 'Apex nomine ' + profile.name;
   }
   if (ui.sheet.hidden) return;
   ui.sendStatus.textContent = status;
   ui.form.hidden = !run.editing;
   ui.input.disabled = ui.save.disabled = run.sending;
-  ui.save.textContent = canSubmit(run) && !run.saved ? 'Publicar' : 'Guardar';
+  ui.input.setAttribute('aria-invalid', String(invalidName(run.error)));
+  ui.save.textContent = canSubmit(run) && !run.saved ? 'Publica' : 'Serva';
   ui.edit.hidden = !configured || debug || !profile.name || run.editing || run.sending;
   ui.resend.hidden = !run.retry || run.editing || run.sending;
   ui.periods.forEach(button => {
@@ -330,8 +341,8 @@ function render(run) {
   const board = entry?.data;
   ui.reload.hidden = !entry?.failed;
   ui.boardStatus.textContent = !configured || board?.top.length ? ''
-    : entry?.failed ? 'No se pudo cargar la clasificación.'
-    : board ? 'Aún no hay marcas en este periodo.' : 'Cargando clasificación…';
+    : entry?.failed ? 'Ordo onerari non potuit.'
+    : board ? 'Nulli adhuc apices hoc tempore.' : 'Ordo oneratur…';
   ui.boardStatus.hidden = !ui.boardStatus.textContent;
   ui.table.hidden = !board?.top.length;
   if (ui.renderedBoard !== board) {
@@ -346,7 +357,7 @@ function render(run) {
     ui.renderedBoard = board;
   }
   ui.me.hidden = !board?.me;
-  if (board?.me) ui.me.textContent = `${periods[run.period]} · Tu mejor marca · ${standing(board.me)} · ${fmt.format(board.me.score)} puntos`;
+  if (board?.me) ui.me.textContent = `${periods[run.period]} · Apex tuus · ${standing(board.me)} · ${fmt.format(board.me.score)} puncta`;
 }
 
 function closeRanking() {
@@ -361,6 +372,7 @@ export function openRanking(app) {
   if (active?.app !== app || view.landscape || !ui.sheet.hidden) return;
   ui.returnFocus = document.activeElement;
   ui.sheet.hidden = false;
+  ui.sheet.scrollTop = 0;
   render(active);
   ui.close.focus({ preventScroll: true });
   if (active.boards[active.period]?.failed) loadBoard(active, active.period, true);
@@ -404,12 +416,21 @@ export function updateRanking(app, world) {
     else loadBoard(run, 'day');
   }
   if (ui.root.hidden !== view.landscape) ui.root.hidden = view.landscape;
-  const size = [view.cssW, view.cssH, view.T, view.B].join('/');
+  const vv = window.visualViewport;
+  const visible = Math.round(vv?.height ?? view.cssH);
+  const offset = Math.round(vv?.offsetTop ?? 0);
+  const size = [view.cssW, view.cssH, view.T, view.B, visible, offset].join('/');
   if (size !== ui.size) {
     const retryTop = view.cssH - (view.B + UI.primary.dy + UI.primary.h / 2) * view.k;
     const panelTop = Math.max(8, view.T * view.k + 6);
+    const keyboard = visible < view.cssH - 80;
+    ui.root.toggleAttribute('data-keyboard', keyboard);
+    ui.root.style.setProperty('--ranking-visible', visible + 'px');
+    ui.root.style.setProperty('--ranking-offset', offset + 'px');
     ui.root.style.setProperty('--ranking-width', Math.max(200, view.cssW - 16) + 'px');
-    ui.root.style.setProperty('--ranking-sheet-height', Math.max(108, Math.min(view.cssH * 0.67, retryTop - panelTop - 8)) + 'px');
+    const sheetBottom = keyboard ? visible - 8 : Math.min(view.cssH * 0.67 + panelTop, retryTop - 8);
+    ui.root.style.setProperty('--ranking-sheet-height', Math.max(108, sheetBottom - panelTop) + 'px');
+    if (keyboard && document.activeElement === ui.input) ui.input.scrollIntoView({ block: 'center' });
     ui.root.style.setProperty('--ranking-summary-y', Math.round(view.cssH * 0.60) + 5 + 'px');
     ui.size = size;
   }

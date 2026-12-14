@@ -17,6 +17,8 @@ import * as E from './entities.js';
 import * as Pz from './police.js';
 import * as G from './gore.js';
 import { S as ecstasy } from './ecstasy.js';
+import * as Boss from './boss.js';
+import * as J from './juice.js';
 import * as FX from './art/fx.js';
 import { kills, shake } from './combat.js';
 import { sfx, killStack } from './sfxgate.js';
@@ -110,14 +112,23 @@ const kill1 = (e, dir, side = 1) => ({ e, prev: e.hp, dmg: e.hp + 60, dir, varia
 // ─── HOSTIA ───
 function hostiaInit(q, p) {
   const K = BESTIAL.hostia;
-  // rumbo que más enemigos (los agentes valen doble) mete en el cono
+  // rumbo que más enemigos (los agentes valen doble y Lucifer tiene máxima prioridad) mete en el cono
   let best = Math.atan2(p.hy, p.hx), bs = -1;
+  const bossUp = Boss.active() && Boss.S.alive;
   for (let i = 0; i < 72; i++) {
     const a = i * TAU / 72; let s = 0;
     enemies(e => { const d = Math.hypot(e.x - p.x, e.y - p.y); if (d < K.len && d > 1 && Math.abs(angDiff(Math.atan2(e.y - p.y, e.x - p.x), a)) <= K.half) s += e.kind === 'cop' ? 2 : 1; });
+    if (bossUp) {
+      const bd = Math.hypot(Boss.S.x - p.x, Boss.S.y - p.y);
+      if (bd < K.len + Boss.S.r && bd > 1 && Math.abs(angDiff(Math.atan2(Boss.S.y - p.y, Boss.S.x - p.x), a)) <= K.half + Math.atan2(Boss.S.r, bd)) s += 10;
+    }
     if (s > bs) { bs = s; best = a; }
   }
-  q.dir = best; q.targets = [];
+  q.dir = best; q.targets = []; q.hitBoss = false;
+  if (bossUp) {
+    const bd = Math.hypot(Boss.S.x - p.x, Boss.S.y - p.y);
+    if (bd < K.len + Boss.S.r && Math.abs(angDiff(Math.atan2(Boss.S.y - p.y, Boss.S.x - p.x), best)) <= K.half + Math.atan2(Boss.S.r, Math.max(bd, 1))) q.bossDist = Math.max(0, bd - Boss.S.r);
+  }
   enemies(e => { const d = Math.hypot(e.x - p.x, e.y - p.y); if (d < K.len + e.r && Math.abs(angDiff(Math.atan2(e.y - p.y, e.x - p.x), best)) <= K.half + Math.atan2(e.r, Math.max(d, 1))) q.targets.push({ e, d }); });
   q.targets.sort((a, b) => a.d - b.d); q.ti = 0;
   E.face(p, Math.cos(best), Math.sin(best), 0, true);
@@ -135,7 +146,7 @@ function hostia(q, dt) {
     q.fired = true; S.neg = 0; S.flash = 0.07; p.squash = 1.1; shake(16, 0.5);
     p.x = q.x0 + ux * K.lunge; p.y = q.y0 + uy * K.lunge; confine(p);
     p.strikeT = 0; world.strike = { dir: q.dir, t: 0, sector: 2 * K.half, range: 90, side: 0, hostia: true };
-    stampName('¡JUICIO!');
+    stampName('IVDICIVM!');
     const half = K.half;
     world.bullets = world.bullets.filter(b => { const d = Math.hypot(b.x - p.x, b.y - p.y); return !(d < K.len && Math.abs(angDiff(Math.atan2(b.y - p.y, b.x - p.x), q.dir)) <= half + 0.1); });
     for (const v of world.vehicles) if (v.kind === 'tank') { const d = Math.hypot(v.x - p.x, v.y - p.y); if (d < K.len + 40 && Math.abs(angDiff(Math.atan2(v.y - p.y, v.x - p.x), q.dir)) < half + 0.25) tankOut(v.x, v.y, 0); }
@@ -144,6 +155,11 @@ function hostia(q, dt) {
   }
   const r = (q.t - T) * K.front, list = [];
   while (q.ti < q.targets.length && q.targets[q.ti].d <= r) { const { e } = q.targets[q.ti++]; if (e.alive) list.push(kill1(e, q.dir + (E.random() - 0.5) * 0.5, e.id % 2 ? 1 : -1)); }
+  if (!q.hitBoss && q.bossDist != null && r >= q.bossDist && Boss.active() && Boss.S.alive) {
+    q.hitBoss = true;
+    Boss.hurt(340, p.x, p.y, 'hostia');
+    J.punch(14);
+  }
   slay(q, list, { from: p, fling: K.fling, air: K.air });
   const s = q.t - T, u = clamp(s / (K.end - T), 0, 1);
   p.squash = 1 + 0.1 * Math.max(0, 1 - s / 0.12);
@@ -155,9 +171,13 @@ function hostia(q, dt) {
 
 // ─── BOMBA ───
 function bombaInit(q, p) {
-  const K = BESTIAL.bomba; q.targets = [];
+  const K = BESTIAL.bomba; q.targets = []; q.hitBoss = false;
   enemies(e => { const d = Math.hypot(e.x - p.x, e.y - p.y); if (d <= K.R + e.r) q.targets.push({ e, d }); });
   q.targets.sort((a, b) => a.d - b.d); q.ti = 0;
+  if (Boss.active() && Boss.S.alive) {
+    const bd = Math.hypot(Boss.S.x - p.x, Boss.S.y - p.y);
+    if (bd <= K.R + Boss.S.r) q.bossDist = Math.max(0, bd - Boss.S.r);
+  }
 }
 function bomba(q, dt) {
   const K = BESTIAL.bomba, p = world.player, T = K.implode;
@@ -177,13 +197,18 @@ function bomba(q, dt) {
     G.crater?.(p.x, p.y, (q.t * 1000) | 0);
     const r2 = K.R * K.R; world.bullets = world.bullets.filter(b => (b.x - p.x) ** 2 + (b.y - p.y) ** 2 > r2);
     tankOut(p.x, p.y, K.R);
-    stampName('¡BOMBA!');
+    stampName('FVLMEN!');
     sfx('bestial_bomba', { x: p.x, y: p.y, n: q.targets.length });
     music.bestial?.(q.kind, 'blast');
   }
   if (S.neg > 0) S.neg -= dt;
   const s = q.t - T, r = s * K.ring, list = [];
   while (q.ti < q.targets.length && q.targets[q.ti].d <= r) { const { e } = q.targets[q.ti++]; if (e.alive) list.push(kill1(e, Math.atan2(e.y - p.y, e.x - p.x), e.id % 2 ? 1 : -1)); }
+  if (!q.hitBoss && q.bossDist != null && r >= q.bossDist && Boss.active() && Boss.S.alive) {
+    q.hitBoss = true;
+    Boss.hurt(380, p.x, p.y, 'bomba');
+    J.punch(16);
+  }
   slay(q, list, { from: p, fling: K.fling, air: K.air });
   if (s > 0.35 && !q.rain) { q.rain = true; sfx('bestial_lluvia', { n: q.kn }); }
   const u = clamp(s / (K.end - T), 0, 1);
@@ -209,6 +234,12 @@ function matanzaInit(q, p) {
     for (let i = 0; i < pool.length; i++) { const d = Math.hypot(pool[i].x - x, pool[i].y - y); if (d < bd) { bd = d; bi = i; } }
     const e = pool.splice(bi, 1)[0]; path.push(e); x = e.x; y = e.y;
   }
+  // Lucifer como remate de la Matanza (3 cortes rápidos si hay pocos enemigos, o 1 gran corte final)
+  if (Boss.active() && Boss.S.alive) {
+    const strikes = path.length <= 3 ? 3 : 1;
+    const perDmg = Math.round(360 / strikes);
+    for (let k = 0; k < strikes; k++) path.push({ boss: true, dmg: perDmg, x: Boss.S.x, y: Boss.S.y, alive: true });
+  }
   q.path = path; q.hop = 0; q.ht = 0; q.pause = 0; q.fx = p.x; q.fy = p.y; q.marks = path.map(e => ({ x: e.x, y: e.y }));
   q.slashes = []; q.ghosts = [];
 }
@@ -221,10 +252,11 @@ function matanza(q, dt) {
   if (q.hop < n) {
     if (q.pause > 0) { q.pause -= dt; camTo(K.zoom + 0.04, p.x, p.y, 0); return 0; }
     const e = q.path[q.hop], dur = K.hop[0] + (K.hop[1] - K.hop[0]) * (n > 1 ? q.hop / (n - 1) : 0);
-    if (q.ht === 0) sfx('bestial_matanza_salto', { i: q.hop, n, x: e.x, y: e.y });
+    const tx0 = e.boss ? Boss.S.x : e.x, ty0 = e.boss ? Boss.S.y : e.y;
+    if (q.ht === 0) sfx('bestial_matanza_salto', { i: q.hop, n, x: tx0, y: ty0 });
     q.ht += dt;
-    const dx = e.x - q.fx, dy = e.y - q.fy, d = Math.hypot(dx, dy) || 1, stop = Math.min(18, d * 0.5);
-    const tx = e.x - dx / d * stop, ty = e.y - dy / d * stop, u = clamp(q.ht / dur, 0, 1), k = in2(u) * 0.35 + ease(u) * 0.65;
+    const dx = tx0 - q.fx, dy = ty0 - q.fy, d = Math.hypot(dx, dy) || 1, stop = e.boss ? Math.min(Boss.S.r + 14, d * 0.6) : Math.min(18, d * 0.5);
+    const tx = tx0 - dx / d * stop, ty = ty0 - dy / d * stop, u = clamp(q.ht / dur, 0, 1), k = in2(u) * 0.35 + ease(u) * 0.65;
     p.x = q.fx + (tx - q.fx) * k; p.y = q.fy + (ty - q.fy) * k; p.lift = 14 * Math.sin(PI * u) * Math.min(1, d / 90);
     confine(p);
     p.squash = 1.08; E.face(p, dx, dy, 0, true); p.speed = 300; p.gait += dt * 6;
@@ -232,10 +264,15 @@ function matanza(q, dt) {
     camTo(K.zoom, p.x, p.y, 0.012 * Math.sin(q.t * 18));
     if (u >= 1) {
       p.lift = 0; p.strikeT = 0; world.strike = { dir: Math.atan2(dy, dx), t: 0, sector: 1.6, range: 60, side: q.hop % 2 ? 1 : -1, matanza: true };
-      if (e.alive) slay(q, [kill1(e, Math.atan2(dy, dx) + (q.hop % 2 ? 0.5 : -0.5), q.hop % 2 ? 1 : -1)], { from: { x: q.fx, y: q.fy }, fling: K.fling, air: 1.3 });
-      if (e.kind === 'cop' || q.hop === n - 1) shake(7, 0.14); else shake(5, 0.1);
-      q.slashes.push({ x: e.x, y: e.y, a: Math.atan2(dy, dx) + (q.hop % 2 ? 0.7 : -0.7), t: 0, i: q.hop });
-      sfx('bestial_matanza_golpe', { i: q.hop, n, x: e.x, y: e.y, cop: e.kind === 'cop' });
+      if (e.boss) {
+        if (Boss.active() && Boss.S.alive) Boss.hurt(e.dmg || 360, q.fx, q.fy, 'matanza');
+        shake(10, 0.2); J.punch(9);
+      } else if (e.alive) {
+        slay(q, [kill1(e, Math.atan2(dy, dx) + (q.hop % 2 ? 0.5 : -0.5), q.hop % 2 ? 1 : -1)], { from: { x: q.fx, y: q.fy }, fling: K.fling, air: 1.3 });
+      }
+      if (!e.boss) { if (e.kind === 'cop' || q.hop === n - 1) shake(7, 0.14); else shake(5, 0.1); }
+      q.slashes.push({ x: tx0, y: ty0, a: Math.atan2(dy, dx) + (q.hop % 2 ? 0.7 : -0.7), t: 0, i: q.hop });
+      sfx('bestial_matanza_golpe', { i: q.hop, n, x: tx0, y: ty0, cop: e.kind === 'cop' || !!e.boss });
       q.fx = p.x; q.fy = p.y; q.hop++; q.ht = 0; q.pause = K.stop;
       if (q.hop >= n) { q.landT = q.t; }
     }
@@ -245,7 +282,7 @@ function matanza(q, dt) {
   const s = q.t - q.landT;
   if (!q.landed) {
     q.landed = true; p.squash = 0.86; shake(11, 0.3); S.flash = 0.04;
-    stampName('¡MATANZA!', n ? '×' + n : '');
+    stampName('STRAGES!', n ? '×' + n : '');
     sfx('bestial_matanza_fin', { n, x: p.x, y: p.y });
     tankOut(p.x, p.y, 60);
   }

@@ -1,6 +1,6 @@
 // Bucle y máquina de estados: portada → paseo → ruptura → rojo ⇄ (lucidez → huida → ruptura) → caída
 // → revelación → resultado. Pasos fijos de 1/60 s, máximo 4 por cuadro.
-import { STEP, MAX_STEPS, PLAYER, CONTACT, CHAIN, MADNESS, FLIGHT, HEAT, GORE, WALK, TIMES, BULLET, SNIPER, CIVIL, POLICE, W, ECSTASY } from './config.js';
+import { STEP, MAX_STEPS, PLAYER, CONTACT, CHAIN, MADNESS, FLIGHT, HEAT, GORE, WALK, TIMES, BULLET, SNIPER, CIVIL, POLICE, W, ECSTASY, ROOMS } from './config.js';
 import { world, newPlayer, resetRun } from './world.js';
 import { view, scaleCtx, confine, inField } from './view.js';
 import { joy, takeFired, setEnabled, clearPointers, release } from './input.js';
@@ -13,6 +13,9 @@ import * as L from './loot.js';
 import * as Pw from './powers.js';
 import * as B from './bestial.js';
 import * as X from './ecstasy.js';
+import * as Boss from './boss.js';
+import * as Inferno from './inferno.js';
+import * as J from './juice.js';
 import { drawWorld, freeze, drawSnap, drawConverge, fallen, doublePrint } from './render.js';
 import * as HUD from './hud.js';
 import * as Rooms from './rooms.js'; // salas (docs/ROOMS.md): cuota, salidas, barrido de página, sala activa
@@ -23,31 +26,50 @@ import { music } from './audio/music.js';
 import { clamp, interp, PI } from './util.js';
 
 export const app = { paused: false, soundOn: loadAudioPref(), best: loadBest(), newBest: false, seqT: 0, acc: 0, t: 0, result: null, deathInk: 1, skipped: false, debug: false, frameMs: [] };
-let walkEvents = 0, cutDone = false, flightCut = false;
-let roomsLinked = false;
+let walkTicks = 0, walkEvents = 0, cutDone = false, flightCut = false;
+let roomsLinked = false, pendingBossMusic = false;
+const CIRCLE_INDEX = { calle: 0, limbo: 1, lujuria: 2, gula: 3, avaricia: 4, ira: 5, herejia: 6, violencia: 7, fraude: 8, cocito: 9 };
+function handleRoomEnter(room) {
+  Pw.clearScene();
+  Inferno.setCircle(room);
+  const idx = room && typeof room.circle === 'number' ? room.circle : (CIRCLE_INDEX[room?.id] ?? 0);
+  H.setCircle(idx);
+  const isBoss = !!(room && (room.bossRoom || room.id === 'cocito'));
+  Pz.setDisabled(isBoss);
+  if (isBoss) {
+    Boss.spawn();
+    pendingBossMusic = true;
+  } else {
+    Boss.reset();
+    pendingBossMusic = false;
+  }
+}
 function ensureRooms() {
   if (roomsLinked) return;
   roomsLinked = true;
+  Boss.setHurtPlayer(hurt);
+  Inferno.setHurtPlayer(hurt);
   Rooms.linkCombat({ horde: H, loot: L });
-  Rooms.onEnter(Pw.clearScene);
+  Rooms.onEnter(handleRoomEnter);
 }
 if (typeof queueMicrotask === 'function') queueMicrotask(ensureRooms);
 
 // ── Transiciones ──
 export function toTitle() {
   ensureRooms();
-  B.abort(); C.reset();
+  B.abort(); C.reset(); Boss.reset(); Inferno.reset(); Pz.setDisabled(false); pendingBossMusic = false;
   world.phase = 'title'; world.ink = 0; app.paused = false; clearPointers(); setEnabled(false);
   Rooms.reset(); // salas: la portada se imprime sobre la calle
+  Boss.reset(); pendingBossMusic = false;
   world.player = newPlayer(view.C.x, view.C.y);
   music.title();
 }
 export function startWalk() {
   ensureRooms();
-  resetRun(); G.clearAll(); C.reset(); Pz.resetPolice(); setSoak(0);
+  resetRun(); G.clearAll(); C.reset(); Pz.resetPolice(); Pz.setDisabled(false); Boss.reset(); Inferno.reset(); setSoak(0); pendingBossMusic = false;
   Rooms.reset(); // salas: partida nueva en la calle (después de cualquier otro reinicio)
   world.player = newPlayer(view.C.x, view.C.y);
-  world.phase = 'walk'; world.ink = 0; world.walkT = 0; world.stress = 0; walkEvents = 0; cutDone = false; app.skipped = false;
+  world.phase = 'walk'; world.ink = 0; world.walkT = 0; world.stress = 0; walkTicks = walkEvents = 0; cutDone = false; app.skipped = false;
   fallen.on = false; clearPointers(); setEnabled(true);
   music.walk();
 }
@@ -81,6 +103,7 @@ function endSnap() {
   H.rebuild();
   world.phase = 'red'; world.ink = 1; world.madness = 1; world.madT = 0; world.madHold = 0; world.phaseT = 0; app.acc = 0;
   X.stop();
+  if (pendingBossMusic && Boss.active()) { pendingBossMusic = false; music.boss?.(1); }
 }
 function startLucid() {
   Pw.clearScene();
@@ -116,14 +139,41 @@ function startReveal() {
   world.ink = 0; world.sniper = null;
   music.reveal();
 }
+function startVictory() {
+  B.abort(); X.stop();
+  world.phase = 'victory'; world.ink = 0; app.seqT = 0; setEnabled(false); release();
+  world.bullets.length = 0; world.flashes.length = 0; world.sniper = null;
+  world.victory = true; world.circlesCleared = 9;
+  // Lucifer cuenta como baja suprema (+1 baja/+1 agente) y suma +15 000 acotado al límite de ranking-rules.js
+  world.kills += 1; world.agents += 1;
+  const peakHeat = Math.max(world.peakHeat || 0, world.level || 0);
+  const flights = Math.floor(world.t / 15);
+  const maxScore = ((world.kills - world.agents) * 600 + world.agents * 1500) * 10 + flights * 500 * peakHeat;
+  const bonus = Math.min(15000, Math.max(0, Math.floor(maxScore - world.score)));
+  world.score += bonus;
+  world.victoryBonus = bonus;
+  const prevBest = app.best;
+  app.best = saveBest(world.score);
+  app.newBest = Math.floor(world.score) > prevBest && world.score > 0;
+  music.boss?.('victory');
+  snd('victoria');
+  J.banner('VICTORIA', 'EXIVIMVS AD STELLAS', 'gold');
+}
 function startResult() {
   world.phase = 'result'; clearPointers();
-  app.result = { score: world.score, best: app.best, newBest: !!app.newBest, kills: world.kills, agents: world.agents, time: world.t, rooms: Rooms.summary() }; // salas: bajas por sala
+  const sum = Rooms.summary();
+  const curCircle = Rooms.current()?.circle ?? CIRCLE_INDEX[Rooms.current()?.id] ?? Math.min(8, sum.visits);
+  app.result = {
+    score: world.score, best: app.best, newBest: !!app.newBest,
+    kills: world.kills, agents: world.agents, time: world.t, rooms: sum,
+    victory: !!world.victory, circlesCleared: world.victory ? 9 : curCircle,
+    bestStreak: J.S.bestStreak, victoryBonus: world.victoryBonus || 0,
+  };
   music.result();
 }
 function retry() {
   ensureRooms();
-  resetRun(); G.clearAll(); C.reset(); Pz.resetPolice(); setSoak(0); fallen.on = false;
+  resetRun(); G.clearAll(); C.reset(); Pz.resetPolice(); Pz.setDisabled(false); Boss.reset(); Inferno.reset(); setSoak(0); fallen.on = false; pendingBossMusic = false;
   Rooms.reset(); // salas: el reintento vuelve a la calle (después de cualquier otro reinicio)
   world.player = newPlayer(view.C.x, view.C.y);
   for (const s of [-1, 1]) { const e = E.make('civil', E.civilDef('A'), view.C.x + s * WALK.skipPair, view.C.y); e.entering = 0; e.st = 'walk'; }
@@ -182,8 +232,14 @@ function bulletsStep(dt) {
         if (p.invuln > 0 || p.bulletImm > 0) continue;
         p.x += Math.cos(b.a) * BULLET.push; p.y += Math.sin(b.a) * BULLET.push; confine(p);
         p.bulletImm = BULLET.immunity; snd('bala_jugador'); gone = true;
-        if (hurt(b.dmg, b.x, b.y, 'bullet', 0, 1, 'cop' + (b.owner ? b.owner.tier : 0))) return;
+        if (hurt(b.dmg, b.x, b.y, 'bullet', 0, 1, b.boss ? 'boss_ice' : 'cop' + (b.owner ? b.owner.tier : 0))) return;
       } else {
+        if (b.player && Boss.active() && Boss.S.alive && Math.hypot(b.x - Boss.S.x, b.y - Boss.S.y) <= Boss.S.r + BULLET.r) {
+          gone = true;
+          Boss.hurt(b.dmg * 2.5, b.x, b.y, 'espejo');
+          break;
+        }
+        if (b.boss && !b.player) continue;
         const h = H.hitAt(b.x, b.y, BULLET.r, b.owner);
         if (!h) continue;
         gone = true;
@@ -273,6 +329,8 @@ function runStep(dt, red) {
   // El atrezo confina los centros al campo. En interiores, la gente que huye sale al alcanzarlo.
   const indoorFlight = !red && Rooms.current()?.props?.some(prop => prop.solid !== false);
   world.t += dt; world.phaseT += dt;
+  world.peakHeat = Math.max(world.peakHeat || 0, world.level || 0);
+  if (red && pendingBossMusic && Boss.active() && !Rooms.transitioning()) { pendingBossMusic = false; music.boss?.(1); }
   p.cd -= dt; p.invuln -= dt; p.bulletImm -= dt; p.strikeT += dt; p.hurtT += dt;
   if (world.strike) world.strike.t += dt;
   if (world.bonusT > 0) world.bonusT -= dt;
@@ -296,7 +354,9 @@ function runStep(dt, red) {
   const shot = Pz.sniperStep(dt);
   const ox = p.x, oy = p.y;
   if (!bestial) {
-    const speed = PLAYER.speed * L.speedMul() * (black ? ECSTASY.speed : 1);
+    // tras el frente de la marea azul, en rojo, el paso pesa (ROOMS.blueSlow)
+    const tide = red && !black && !app.god && Rooms.blueWave().inBlue ? ROOMS.blueSlow : 1;
+    const speed = PLAYER.speed * L.speedMul() * (black ? ECSTASY.speed : 1) * tide;
     if (!red || black || !C.moveOverride(dt)) movePlayer(dt, speed, red);
   }
   p.vx += ((p.x - ox) / dt - p.vx) * 0.3; p.vy += ((p.y - oy) / dt - p.vy) * 0.3; // velocidad suavizada (puntería con adelanto)
@@ -342,17 +402,35 @@ function runStep(dt, red) {
   }
   bulletsStep(dt); if (world.phase === 'fall') return;
   if (shot) { sniperShot(shot); if (world.phase === 'fall') return; }
+  Inferno.step(dt, red); if (world.phase === 'fall') return;
+  Boss.step(dt); if (world.phase === 'fall') return;
+  J.step(dt);
+  if (Boss.S.active && Boss.S.deathDone) { startVictory(); return; }
   world.ents = world.ents.filter(e => e.alive);
   G.update(dt);
   if (black || bestial) return;
   if (red && beginEcstasy()) return;
   if (red && world.madness <= 0) { world.madness = 0; startLucid(); return; }
   Rooms.step(dt);
+  blueTide(dt, red);
+}
+
+// Marea azul (rooms.blueWave): obliga a moverse en cuanto se abre un camino. Tras el frente, en rojo, la locura
+// se escapa (ROOMS.blueDrain por s); si la marea cubre la pantalla antes de cruzar, la Insanity se apaga y se
+// pierde al instante: caída azul → revelación → resultado. app.god la vuelve inofensiva (pruebas).
+function blueTide(dt, red) {
+  const bw = Rooms.blueWave();
+  if (!bw.active || app.god || Rooms.transitioning()) return;
+  if (red && bw.inBlue) world.madness = Math.max(0, world.madness - ROOMS.blueDrain * dt);
+  if (bw.u >= 1) {
+    world.madness = 0; world.ink = 0; app.src = 'lucidity_timeout';
+    die();
+  }
 }
 
 function walkStep(dt) {
-  const p = world.player;
-  world.walkT += dt;
+  // El paso fijo evita acumular redondeo en las entradas de la partitura.
+  world.walkT = Math.min(WALK.time, ++walkTicks * STEP);
   const t = world.walkT;
   world.stress = interp(WALK.stress, t);
   movePlayer(dt, PLAYER.walkSpeed, false);
@@ -374,7 +452,7 @@ function buttons() {
   while ((id = takeFired())) {
     if (world.phase === 'loading') continue;
     if (app.paused) {
-      if (id === 'resume') { app.paused = false; snd('ui_toque'); } // el contexto se reanuda dentro del gesto
+      if (id === 'resume') { app.paused = false; setEnabled(['walk', 'snap', 'red', 'lucid', 'flight'].includes(world.phase)); snd('ui_toque'); } // el contexto se reanuda dentro del gesto
       if (id === 'quit') { app.paused = false; music.quit(); snd('ui_toque'); toTitle(); }
       continue;
     }
@@ -389,7 +467,7 @@ function buttons() {
 export function pauseGame(manual) {
   if (app.paused || !['walk', 'snap', 'red', 'lucid', 'flight', 'fall', 'reveal'].includes(world.phase)) return;
   if (manual) snd('ui_pausa');
-  app.paused = true; release(); music.pause();
+  app.paused = true; clearPointers(); setEnabled(false); music.pause();
 }
 
 // ── Cambio de tamaño ──
@@ -407,7 +485,7 @@ function followResize() {
   for (const e of world.ents) { pt(e, 'tx', 'ty'); pt(e, 'sx', 'sy'); }
   for (const f of world.flashes) pt(f, 'x', 'y');
   pt(world.sniper, 'ox', 'oy');
-  H.resize(pt); L.resize(pt); H.rebuild();
+  H.resize(pt); L.resize(pt); Boss.resize(pt); Inferno.resize(pt); J.resize(pt); H.rebuild();
   Pz.placeVehicles();
   lastPlay = { ...to };
 }
@@ -425,7 +503,9 @@ export function tick(dt) {
   G.updateLens(dt);
   if (Rooms.transitioning()) {
     X.stop(); B.abort();
-    Rooms.transStep(dt); app.acc = 0; music.update(dt); return;
+    Rooms.transStep(dt); app.acc = 0;
+    if (!Rooms.transitioning() && pendingBossMusic && Boss.active()) { pendingBossMusic = false; music.boss?.(1); }
+    music.update(dt); return;
   }
   if (ph === 'walk' || ph === 'red' || ph === 'flight') {
     setEnabled(true);
@@ -480,6 +560,11 @@ export function tick(dt) {
     }
     if (before < 2.4 && app.seqT >= 2.4) music.revealText();
     if (app.seqT >= TIMES.reveal) startResult();
+  } else if (ph === 'victory') {
+    app.seqT += dt;
+    G.update(dt);
+    J.step(dt);
+    if (app.seqT >= 3.4) startResult();
   }
   music.update(dt);
 }
@@ -502,19 +587,27 @@ export function draw() {
       if (ph === 'walk') amp = interp(WALK.shake, world.walkT);
       if (ph === 'flight') amp = shakeForStress(world.flightT / FLIGHT.time);
       if (world.shake.dur) amp += world.shake.amp * (1 - world.shake.t / world.shake.dur);
+      if (J.S.camPunch > 0) amp += J.S.camPunch * 0.65;
       sx = amp * Math.sin(2 * PI * WALK.shakeHz[0] * app.t); sy = amp * Math.sin(2 * PI * WALK.shakeHz[1] * app.t);
     }
     c.save(); c.translate(sx, sy);
     if (Rooms.transitioning()) Rooms.drawTransition(c, world.ink, app.t); // salas: barrido de página
-    else drawWorld(c, world.ink, app.t, { static: ph === 'reveal' || ph === 'result' });
+    else drawWorld(c, world.ink, app.t, { static: ph === 'reveal' || ph === 'result' || ph === 'victory' });
     if (world.doubleT > 0) doublePrint(c); // una copia del lienzo, no un segundo dibujo del mundo (render.js)
     c.restore();
-    if (ph === 'reveal' || ph === 'result') Rooms.drawReveal(c, ph === 'result' ? 99 : app.seqT); // salas: chiste de la revelación
+    if (ph === 'victory' || (ph === 'result' && app.result?.victory)) {
+      HUD.victoryBand?.(c, ph === 'victory' ? clamp(app.seqT / 0.8, 0, 1) : 1, app.t);
+    } else if (ph === 'reveal' || ph === 'result') {
+      Rooms.drawReveal(c, ph === 'result' ? 99 : app.seqT); // salas: chiste de la revelación
+    }
     if (ph === 'walk') { HUD.walkHUD(c, world.stress, introSeen()); HUD.hint(c, world.walkT < WALK.hint ? 1 : 0); }
     if (ph === 'red' || ph === 'flight') HUD.runHUD(c, world.ink, app.t);
     if (ph === 'fall') HUD.runHUD(c, world.ink, app.t, clamp(1 - (app.seqT - 0.12) / 0.6, 0, 1));
     if (ph === 'reveal' && app.seqT >= 2.4) HUD.revealBand(c, clamp((app.seqT - 2.4) / 0.3, 0, 1));
-    if (ph === 'result') { HUD.revealBand(c, 1); HUD.result(c, app.result); }
+    if (ph === 'result') {
+      if (!app.result?.victory) HUD.revealBand(c, 1);
+      HUD.result(c, app.result);
+    }
   }
   if (ph === 'walk' || ph === 'red' || ph === 'flight' || ph === 'snap' || ph === 'lucid') HUD.drawJoy(c, world.ink);
   if (app.paused) HUD.pause(c, world.ink);
@@ -526,11 +619,19 @@ function shakeForStress(s) {
     const [t0, s0] = WALK.stress[i - 1], [t1, s1] = WALK.stress[i];
     return interp(WALK.shake, t0 + (t1 - t0) * ((s - s0) / (s1 - s0 || 1)));
   }
-  return interp(WALK.shake, 12);
+  return interp(WALK.shake, WALK.time);
 }
 
 // ── Depuración (sólo con ?debug) ──
 export const debug = {
+  boss: Boss,
+  inferno: Inferno,
+  juice: J,
+  spawnBoss() { Pz.setDisabled(true); Inferno.setCircle('cocito'); H.setCircle(9); const s = Boss.spawn(); music.boss?.(1); return s; },
+  hurtBoss(dmg = 500, tag = 'debug') { return Boss.hurt(dmg, Boss.S.x, Boss.S.y, tag); },
+  killBoss() { return Boss.hurt(Boss.S.hp + 100, Boss.S.x, Boss.S.y, 'debug'); },
+  circle(id) { Inferno.setCircle(id); H.setCircle(Inferno.S.circle); return { ...Inferno.S }; },
+  victory() { startVictory(); return world.phase; },
   heat(level) { const pts = level ? HEAT.levels[level - 1] : 0; if (world.heatPts < pts) Pz.addHeat(pts - world.heatPts); },
   time(t) { world.t = t; H.syncTime(); },
   madness(v = 0) { world.madness = v; },
@@ -539,10 +640,10 @@ export const debug = {
   ecstasy(on = true) {
     if (!on) return X.stop();
     if (X.S.active) return false;
-    X.charge(ECSTASY.kills);
+    X.charge(999);
     return beginEcstasy();
   },
-  ecstasyCharge(n = ECSTASY.kills) { if (!X.S.active) X.charge(n); return X.S.charge; },
+  ecstasyCharge(n = 999) { if (!X.S.active) X.charge(n); return X.S.charge; },
   ecstasyState() { return { ...X.S }; },
   horde(n) { H.force(n); H.rebuild(); },
   group(form) { return H.spawnGroup(form); },
@@ -557,4 +658,6 @@ export const debug = {
   play() { if (world.phase === 'title') startWalk(); if (world.phase === 'walk') { world.stress = 1; app.skipped = true; music.skip(); startSnap(false); } },
   room(id, side) { return !protectedMode() && Rooms.debug.go(id, side); },
   exits() { Rooms.debug.open(); },
+  // Marea azul al instante en u (0…1); en el siguiente paso aplica sus consecuencias (u = 1: derrota sin god).
+  blueWave(u = 0.5) { return Rooms.debug.blueWave(u); },
 };

@@ -278,6 +278,118 @@ export function flashBlack(c, x, y, a) {
   });
 }
 
+// ── Telegrafos letales de Lucifer sobre modo negro (NEGRO.md paso 5) ──
+// Doble trazo negro (#0B0A07) + hueso (#F6F1E3) siempre fuera de negro(c) para que nunca se pierdan.
+export function bossRayBlack(c, x, y, angle, len, halfW, u, reduced = false) {
+  const hw = Math.max(8, halfW || 22);
+  const pulse = reduced ? 1 : 0.72 + 0.28 * Math.sin(u * PI * 10);
+  c.save();
+  c.translate(x, y);
+  c.rotate(angle);
+  // Cuerpo traslúcido muy ligero para leer el ancho sin tapar el suelo
+  c.globalAlpha = 0.14 + 0.18 * u;
+  c.fillStyle = BONE;
+  c.fillRect(0, -hw, len, hw * 2);
+  // Bordes exteriores con doble trazo negro/hueso
+  c.globalAlpha = 0.92;
+  c.setLineDash(u > 0.78 ? NO_DASH : [10, 6]);
+  if (!reduced) c.lineDashOffset = -u * 90;
+  c.beginPath();
+  c.moveTo(0, -hw); c.lineTo(len, -hw);
+  c.moveTo(0, hw); c.lineTo(len, hw);
+  c.strokeStyle = BLACK; c.lineWidth = 4.6; c.stroke();
+  c.strokeStyle = BONE; c.lineWidth = 1.8; c.stroke();
+  c.setLineDash(NO_DASH);
+  // Núcleo convergente de carga
+  const core = Math.max(1.5, hw * (0.14 + 0.65 * u * u));
+  c.globalAlpha = (0.55 + 0.45 * u) * pulse;
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(len, 0);
+  c.strokeStyle = BLACK; c.lineWidth = core * 2 + 3.2; c.stroke();
+  c.strokeStyle = BONE; c.lineWidth = Math.max(1.6, core * 1.15); c.stroke();
+  // Galones direccionales
+  c.globalAlpha = 0.88;
+  for (let d = 38; d < len - 18; d += 44) {
+    const ch = Math.min(hw * 0.65, 11);
+    c.beginPath(); c.moveTo(d - ch, -ch); c.lineTo(d, 0); c.lineTo(d - ch, ch);
+    c.strokeStyle = BLACK; c.lineWidth = 3.4; c.stroke();
+    c.strokeStyle = BONE; c.lineWidth = 1.4; c.stroke();
+  }
+  c.restore();
+}
+
+export function bossRingBlack(c, x, y, r, u, reduced = false) {
+  const R = Math.max(12, r || 64);
+  const pulse = reduced ? 1 : 0.78 + 0.22 * Math.sin(u * PI * 10);
+  c.save();
+  c.translate(x, y);
+  // Relleno de alerta sutil
+  c.globalAlpha = 0.1 + 0.16 * u;
+  c.beginPath(); c.arc(0, 0, R, 0, TAU);
+  c.fillStyle = BONE; c.fill();
+  // Aro exterior letal
+  c.globalAlpha = 0.96;
+  c.beginPath(); c.arc(0, 0, R, 0, TAU);
+  c.strokeStyle = BLACK; c.lineWidth = 5.4; c.stroke();
+  c.strokeStyle = BONE; c.lineWidth = 2.1; c.stroke();
+  // Aro interior de llenado (progreso u)
+  const rIn = Math.max(2, R * u);
+  c.globalAlpha = 0.85 * pulse;
+  c.setLineDash(u > 0.8 ? NO_DASH : [6, 5]);
+  c.beginPath(); c.arc(0, 0, rIn, 0, TAU);
+  c.strokeStyle = BLACK; c.lineWidth = 3.8; c.stroke();
+  c.strokeStyle = BONE; c.lineWidth = 1.5; c.stroke();
+  c.setLineDash(NO_DASH);
+  // Muescas radiales de buril
+  c.beginPath();
+  for (let i = 0; i < 12; i++) {
+    const a = i * TAU / 12 + (reduced ? 0 : u * 0.5);
+    c.moveTo(Math.cos(a) * (R - 5), Math.sin(a) * (R - 5));
+    c.lineTo(Math.cos(a) * (R + 5), Math.sin(a) * (R + 5));
+  }
+  c.strokeStyle = BLACK; c.lineWidth = 3.2; c.stroke();
+  c.strokeStyle = BONE; c.lineWidth = 1.2; c.stroke();
+  c.restore();
+}
+
+export function bossFissureBlack(c, x, y, angle, len, halfW, u, reduced = false) {
+  const L = Math.max(40, len || 240);
+  const hw = Math.max(6, halfW || 16);
+  const segs = Math.max(5, Math.min(14, Math.floor(L / 26)));
+  c.save();
+  c.translate(x, y);
+  c.rotate(angle);
+  c.lineJoin = 'miter';
+  // Grieta en zigzag determinista
+  const pts = [[0, 0]];
+  for (let i = 1; i < segs; i++) {
+    const t = i / segs;
+    const jag = ((i % 2 ? 1 : -1) * (0.45 + 0.45 * Math.sin(i * 2.7))) * hw * (0.45 + 0.55 * u);
+    pts.push([L * t, jag]);
+  }
+  pts.push([L, 0]);
+  c.globalAlpha = 0.24 + 0.35 * u;
+  c.beginPath();
+  c.moveTo(0, -hw * 0.7); c.lineTo(L, -hw * 0.45); c.lineTo(L, hw * 0.45); c.lineTo(0, hw * 0.7);
+  c.closePath();
+  c.fillStyle = BONE; c.fill();
+  c.globalAlpha = reduced ? 0.95 : 0.8 + 0.2 * Math.sin(u * PI * 12);
+  c.beginPath();
+  c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+  c.strokeStyle = BLACK; c.lineWidth = 5.4 + 2.4 * u; c.stroke();
+  c.strokeStyle = BONE; c.lineWidth = 2.0 + 1.4 * u; c.stroke();
+  // Dientes laterales de hielo
+  c.beginPath();
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [px, py] = pts[i], sg = i % 2 ? 1 : -1;
+    c.moveTo(px, py);
+    c.lineTo(px + 6, py + sg * (7 + 7 * u));
+  }
+  c.strokeStyle = BLACK; c.lineWidth = 3.2; c.stroke();
+  c.strokeStyle = BONE; c.lineWidth = 1.25; c.stroke();
+  c.restore();
+}
+
 // Diagnóstico del presupuesto de memoria propia del modo negro.
 export function negroStats() {
   const tileBytes = veilTile ? veilTile.width * veilTile.height * 4 : 0;
@@ -286,4 +398,5 @@ export function negroStats() {
   return { tileBytes, cacheBytes, totalBytes: tileBytes + cacheBytes, entries: posCache.length };
 }
 
-export const BAND_TOP = UI.band;
+// Alto de la cabecera negra del Modo Demonio (hud.js, T + 70): ya sin medidor de carga debajo.
+export const BAND_TOP = UI.band + 2;

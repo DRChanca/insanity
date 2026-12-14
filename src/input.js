@@ -20,11 +20,15 @@ export function setEnabled(v) { if (enabled === v) return; enabled = v; if (!v) 
 // Zona de toque: el rectángulo dibujado, ampliado hasta 44 × 44 px CSS como mínimo.
 function hit(p) {
   const min = 22 / view.k;
+  let nearest = null, distance = Infinity;
   for (let i = buttons.length - 1; i >= 0; i--) {
     const b = buttons[i];
-    if (Math.abs(p.x - b.x) <= Math.max(b.w / 2, min) && Math.abs(p.y - b.y) <= Math.max(b.h / 2, min)) return b.id;
+    const dx = Math.abs(p.x - b.x), dy = Math.abs(p.y - b.y);
+    if (dx > Math.max(b.w / 2, min) || dy > Math.max(b.h / 2, min)) continue;
+    if (dx <= b.w / 2 && dy <= b.h / 2) return b.id;
+    if (dy < distance) { nearest = b.id; distance = dy; }
   }
-  return null;
+  return nearest;
 }
 
 function update(p) {
@@ -52,6 +56,7 @@ export function initInput(canvas) {
   const capture = id => { try { canvas.setPointerCapture(id); } catch (_) { /* puntero ya liberado */ } };
   window.addEventListener('pointerdown', e => {
     if (outsideGame(e) || e.button > 0) return;                     // botón derecho o central del ratón
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
     if (e.cancelable) e.preventDefault();
     if (view.landscape) return;
     const p = toLogical(e.clientX, e.clientY), b = hit(p);
@@ -79,8 +84,16 @@ export function initInput(canvas) {
   window.addEventListener('pointerup', e => { if (!outsideGame(e) && e.cancelable) e.preventDefault(); end(e, false); }, opts);
   // Gesto del sistema (borde, barra de inicio, notificaciones), llamada o palma rechazada.
   window.addEventListener('pointercancel', e => end(e, true));
-  canvas.addEventListener('lostpointercapture', e => { if (e.pointerId === joy.id) release(); });
-  window.addEventListener('blur', () => { release(); presses.clear(); });
+  canvas.addEventListener('lostpointercapture', e => end(e, true));
+  window.addEventListener('blur', clearPointers);
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.repeat || view.landscape || outsideGame(e)) return;
+    const action = buttons.find(b => b.id === 'pause' || b.id === 'resume');
+    if (!action) return;
+    e.preventDefault();
+    onGesture?.(action.id);
+    fired.push(action.id);
+  });
   // Sin desplazamiento, zum, doble toque, lupa, menú contextual ni selección.
   for (const t of ['contextmenu', 'selectstart', 'dragstart', 'gesturestart', 'gesturechange', 'dblclick'])
     document.addEventListener(t, e => { if (!outsideGame(e)) e.preventDefault(); }, opts);

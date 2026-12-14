@@ -1,8 +1,8 @@
 {
   "name": "Insanity",
   "short_name": "Insanity",
-  "description": "Arcade vertical de un pulgar impreso en una sola tinta. Contiene violencia gráfica extrema.",
-  "lang": "es",
+  "description": "Ludus erectus uno pollice, unico atramento impressus. Vim graphicam extremam continet.",
+  "lang": "la",
   "start_url": "./index.html",
   "scope": "./",
   "display": "fullscreen",

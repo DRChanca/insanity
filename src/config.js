@@ -11,8 +11,9 @@ export const REST_DPR = 2;          // restos
 
 export const KEYS = { best: 'insanity.best.v1', name: 'insanity.name.v1', intro: 'insanity.intro.v1', audio: 'insanity.audio.v1' };
 
-// Campo jugable: x entre L+8 y 382−R, y entre T+76 y H−B−12; centros a 24/27 de sus bordes.
-export const FIELD = { left: 8, right: 382, top: 100, bottom: 12, padX: 24, padY: 27 };
+// Campo jugable: x entre L+8 y 382−R, y entre T+80 y H−B−12; centros a 24/27 de sus bordes.
+// Sin medidor de Demonio bajo la banda, el campo arranca justo bajo la banda del HUD (T+68) y su regla.
+export const FIELD = { left: 8, right: 382, top: 80, bottom: 12, padX: 24, padY: 27 };
 
 export const UI = {
   band: 68, bandAlpha: 0.96, rule: 63,
@@ -51,9 +52,11 @@ export const SPAWN = {
   minDist: 170, tries: 8, entry: 0.35, maxCivil: 20, civilPerLevel: 2,
 };
 
-export const CHAIN = { time: 1.8, per: 4, maxMult: 5, frenzyFrom: 16 };
+export const CHAIN = { time: 2.3, per: 4, maxMult: 5, frenzyFrom: 12 };
 
-export const ECSTASY = { time: 4, kills: 40, warnAt: 0.78, speed: 1.85, range: 82, scoreMul: 2, capBonus: 36, preRate: 0.16, activeRate: 0.09, rushMul: 1.35, exitGrace: 0.85, exitClear: 120, exitPush: 58, lod: [10, 26] };
+// minKills/maxKills: umbral oculto sorteado en cada reinicio y cada entrada/salida de Demonio (sin medidor visible).
+// avalancheAt: fracción del umbral desde la que llega la avalancha previa, sorteada en [avalancheAt[0], avalancheAt[1]].
+export const ECSTASY = { time: 4.5, minKills: 18, maxKills: 36, avalancheAt: [0.80, 0.92], speed: 1.92, range: 88, scoreMul: 2, capBonus: 42, preRate: 0.14, activeRate: 0.08, rushMul: 1.4, exitGrace: 0.9, exitClear: 130, exitPush: 62, lod: [10, 26] };
 
 // Ciclo de locura (DESIGN «Ciclo de locura»). Desde la busca 1 la locura baja tras una pausa por baja.
 export const MADNESS = { drain: 1 / 12, hold: 1.1, civil: 0.35, agent: 0.55 };
@@ -86,16 +89,19 @@ export const LIMITS = { civil: 20, police: 12, bullets: 24, warnings: 12, flashe
 // Primer uniforme del paseo: en rojo, Custodio que se comporta como tipo A con vida 50.
 export const FIRST_CUSTODIO = { k: 5, r: 11, v: 64, hp: 50, dmg: 12, pts: 100, at: [36, 330] };
 
-// Paseo (12 s): [segundo, estrés] y vibración de imagen [segundo, px].
+// Paseo (8,4 s): [segundo, estrés] y vibración de imagen [segundo, px].
 export const WALK = {
-  time: 12, speed: 54, hint: 3, hintY: 0.69, cut: 11.6, minSep: 68, angleStep: 15 * Math.PI / 180, skipPair: 100,
-  stress: [[0, 0], [2, 0.10], [4, 0.25], [6, 0.44], [8, 0.65], [10, 0.84], [11.6, 0.98], [12, 1]],
-  shake: [[0, 0], [5.999, 0], [6, 0.4], [8, 0.8], [10, 1.4], [11.6, 2], [12, 2]],
+  time: 8.4, speed: 54, hint: 2.1, hintY: 0.69, cut: 8.12, minSep: 68, angleStep: 15 * Math.PI / 180, skipPair: 100,
+  stress: [[0, 0], [1.4, 0.10], [2.8, 0.25], [4.2, 0.44], [5.6, 0.65], [7.0, 0.84], [8.12, 0.98], [8.4, 1]],
+  shake: [[0, 0], [4.199, 0], [4.2, 0.4], [5.6, 0.8], [7.0, 1.4], [8.12, 2], [8.4, 2]],
   shakeHz: [19, 23],
   // Altas: [segundo, borde]
-  entries: [[2, 'N'], [4, 'W'], [6, 'E'], [8, 'S'], [8, 'N'], [10, 'W'], [10, 'E']],
-  copAt: 6,
+  entries: [[1.4, 'N'], [2.8, 'W'], [4.2, 'E'], [5.6, 'S'], [5.6, 'N'], [7.0, 'W'], [7.0, 'E']],
+  copAt: 4.2,
 };
+
+// Las entradas de audio siguen la partitura de 12 pulsos. El búfer se reproduce en segundos reales.
+export const walkBeat = t => t * (12 / WALK.time);
 
 export const TIMES = { snap: 0.48, snapOverA: 0.18, snapOverB: 0.27, fall: 0.8, fallStill: 0.12, reveal: 4.8, revealBands: 0.6, revealLook: 2.4 };
 
@@ -127,10 +133,14 @@ export const ART = { GS: 2.2, halo: 1.5, haloPlayer: 3, outline: 1.1, shadowAlph
 // quota/quotaStep: bajas propias en la sala para abrir salidas (30 la primera vez, +15 por sala cruzada).
 // follow: s de partida hasta que la policía llega a la sala nueva; siren: la sirena suena esto antes.
 // push: s empujando el mando contra un borde abierto para cruzar; gate: media anchura de la puerta.
+// Todas las salidas del descenso son 'N' (arriba, at 195) o 'E' (derecha, at 420), alternas.
+// blueWarn/blueTimeout: marea azul tras abrirse un camino (aviso inicial y segundos hasta cubrir la pantalla);
+// blueDrain: locura por segundo perdida tras el frente azul en rojo; blueSlow: velocidad tras el frente.
 // out/hold/in: barrido de página en tiempo visible (tapar, ficha mínima mientras se hornea, destapar).
 // bake: ms de horneado por cuadro durante la ficha. ink: tinta de botín, reservada (flechas y aviso).
 export const ROOMS = {
-  quota: 30, quotaStep: 15, follow: 4, siren: 0.9, push: 0.1, gate: 46, walkIn: 30,
+  quota: 24, quotaStep: 4, follow: 4, siren: 0.9, push: 0.08, gate: 58, walkIn: 30,
+  blueWarn: 0.6, blueTimeout: 13.0, blueDrain: 0.36, blueSlow: 0.88, blueUrgent: 0.72,
   out: 0.34, hold: 0.3, in: 0.34, fade: 0.15, bake: 24, figures: 5,
   ink: '#19E68C', inkDark: '#0B9E5C',
 };
@@ -149,12 +159,12 @@ export const LOOT_INK = { ink: '#19E68C', shade: '#0B9E5C' };
 // forms: pesos de las formas por tramo del reloj rojo. cell: lado de la celda del índice espacial (≥ 2 radios).
 export const HORDE = {
   cell: 40,
-  cap: [60, 56, 50, 44, 36, 28],
-  ramp: { from: 26, per: 1.3 },
-  trickle: { base: 0.55, slope: 0.003, min: 0.2 },
-  group: { first: 4, base: 8, slope: 0.025, min: 4 },
-  size: { base: 6, per: 0.05, max: 14 },
-  forms: [[0, { marcha: 1 }], [18, { marcha: 2, estampida: 1 }], [40, { marcha: 2, estampida: 2, corro: 1.4 }]],
+  cap: [64, 60, 54, 48, 40, 32],
+  ramp: { from: 28, per: 1.45 },
+  trickle: { base: 0.46, slope: 0.003, min: 0.18 },
+  group: { first: 3.0, base: 6.5, slope: 0.025, min: 3.4 },
+  size: { base: 7, per: 0.055, max: 16 },
+  forms: [[0, { marcha: 1 }], [14, { marcha: 2, estampida: 1 }], [32, { marcha: 2, estampida: 2, corro: 1.5 }]],
   // Manifestación: filas de `lanes` a `lane` px, filas a `gap` px; avanza a speed × el más lento, gira como
   // mucho `turn` rad/s hacia el jugador y se disuelve a `breakAt` px de él o a los `maxT` s.
   marcha: { lanes: 3, lane: 24, gap: 26, speed: 0.95, turn: 40 * Math.PI / 180, breakAt: 120, maxT: 7.5 },
@@ -170,13 +180,13 @@ export const HORDE = {
 export const POWERS = {
   stamp: 1,
   tiers: [
-    { key: 'siega', at: 15, name: 'SIEGA', line: 'arco de 200°' },
-    { key: 'acometida', at: 40, name: 'ACOMETIDA', line: 'embiste al más cercano' },
-    { key: 'lanza', at: 75, name: 'LANZA', line: 'cada golpe atraviesa' },
-    { key: 'trueno', at: 120, name: 'TRUENO', line: 'onda al entrar en frenesí' },
-    { key: 'brazos', at: 175, name: 'CUATRO BRAZOS', line: 'doble cadencia' },
-    { key: 'espejo', at: 240, name: 'ESPEJO', line: 'las balas rebotan en frenesí' },
-    { key: 'aura', at: 320, name: 'AURA', line: 'despedaza al contacto' },
+    { key: 'siega', at: 10, name: 'FALX', line: 'arcus ducentorum graduum' },
+    { key: 'acometida', at: 25, name: 'IMPETVS', line: 'in proximum irruit' },
+    { key: 'lanza', at: 45, name: 'HASTA', line: 'omnis ictus transfigit' },
+    { key: 'trueno', at: 75, name: 'TONITRVS', line: 'unda furoris initio' },
+    { key: 'brazos', at: 110, name: 'QVATTVOR BRACHIA', line: 'duplex celeritas' },
+    { key: 'espejo', at: 150, name: 'SPECVLVM', line: 'glandes in furore resiliunt' },
+    { key: 'aura', at: 195, name: 'AVRA', line: 'tactu lacerat' },
   ],
   siega: { sector: 200 * Math.PI / 180, range: 62 },
   // Embestida: si nadie está a tiro, recarga lista y el más cercano a ≤ reach px (y el mando quieto o a menos de
@@ -197,21 +207,34 @@ export const POWERS = {
 // el suelo. radius/life/blink: recogida, caducidad y parpadeo final. weights: tipo al marcar (soborno exige busca ≥ 1).
 // flight: objetos que aparecen solos en la huida (segundos, distancia al jugador y pesos), el motivo para arriesgarse.
 export const LOOT = {
-  mark: { civil: 0.06, cop: 0.16, maxMarked: 6 },
-  max: 6, radius: 18, life: 9, blink: 2, blinkHz: 8, pop: 0.28,
-  weights: { vida: 24, locura: 14, ira: 10, x2: 16, furia: 18, soborno: 8 },
+  mark: { civil: 0.09, cop: 0.22, maxMarked: 8 },
+  max: 10, radius: 20, life: 10, blink: 2, blinkHz: 8, pop: 0.26,
+  weights: { vida: 22, locura: 13, ira: 11, x2: 14, furia: 16, soborno: 6, iman: 10, nova: 8 },
   vida: 25,
   x2: { mul: 2, time: 10 },
   furia: { time: 8, speed: 1.28, cd: 0.6 },
+  iman: { time: 7, speed: 340, pullR: 440, passiveR: 54, passiveSpeed: 120 },
+  nova: { R: 185, dmg: 120, bossDmg: 220, knock: 42 },
   locuraFlight: 0.5,   // s hasta la ruptura al recoger locura en la huida (la locura vuelve)
-  flight: { at: [1.4, 5.2], dist: [130, 215], weights: { vida: 28, locura: 22, ira: 14, soborno: 20, furia: 16 } },
+  flight: { at: [1.4, 5.2], dist: [130, 215], weights: { vida: 24, locura: 20, ira: 14, soborno: 16, furia: 14, iman: 6, nova: 6 } },
   // Objeto propio de cada sala para el mismo efecto (rooms.js llama a loot.setTheme(id)).
+  // Incluye los 10 círculos del Infierno + alias de salas previas por compatibilidad.
   themes: {
-    calle: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'fajo' },
-    oficinas: { vida: 'cafe', locura: 'ojo', ira: 'grapadora', x2: 'dados', furia: 'lata', soborno: 'fajo' },
-    congreso: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'sobre' },
-    banco: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'lingote', furia: 'lata', soborno: 'fajo' },
-    plato: { vida: 'corazon', locura: 'ojo', ira: 'microfono', x2: 'dados', furia: 'lata', soborno: 'sobre' },
+    calle: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'fajo', iman: 'iman', nova: 'nova' },
+    limbo: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'sobre', iman: 'iman', nova: 'nova' },
+    lujuria: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'sobre', iman: 'iman', nova: 'nova' },
+    gula: { vida: 'cafe', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'fajo', iman: 'iman', nova: 'nova' },
+    avaricia: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'lingote', furia: 'lata', soborno: 'fajo', iman: 'iman', nova: 'nova' },
+    ira: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'fajo', iman: 'iman', nova: 'nova' },
+    herejia: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'sobre', iman: 'iman', nova: 'nova' },
+    violencia: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'fajo', iman: 'iman', nova: 'nova' },
+    fraude: { vida: 'corazon', locura: 'ojo', ira: 'microfono', x2: 'lingote', furia: 'lata', soborno: 'sobre', iman: 'iman', nova: 'nova' },
+    cocito: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'lingote', furia: 'lata', soborno: 'sobre', iman: 'iman', nova: 'nova' },
+    // alias de compatibilidad
+    oficinas: { vida: 'cafe', locura: 'ojo', ira: 'grapadora', x2: 'dados', furia: 'lata', soborno: 'fajo', iman: 'iman', nova: 'nova' },
+    congreso: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'dados', furia: 'lata', soborno: 'sobre', iman: 'iman', nova: 'nova' },
+    banco: { vida: 'corazon', locura: 'ojo', ira: 'puno', x2: 'lingote', furia: 'lata', soborno: 'fajo', iman: 'iman', nova: 'nova' },
+    plato: { vida: 'corazon', locura: 'ojo', ira: 'microfono', x2: 'dados', furia: 'lata', soborno: 'sobre', iman: 'iman', nova: 'nova' },
   },
 };
 
@@ -220,7 +243,7 @@ export const LOOT = {
 // borradas alrededor del jugador al terminar. tankOut: s de la tanqueta fuera de combate. lod: las primeras
 // lod[0] bajas de una tanda con gore completo, hasta lod[1] medio, el resto ligero.
 export const BESTIAL = {
-  gain: { civil: 1 / 55, agent: 1 / 16, frenzy: 1.25 },
+  gain: { civil: 1 / 32, agent: 1 / 10, frenzy: 1.35 },
   auto: 0.35, order: ['hostia', 'bomba', 'matanza'], grace: 0.8, clear: 120, tankOut: 10, lod: [8, 22],
   seal: { r: 50, y: 158, appear: 0.14 },
   // Hostia: tiempo parado `stop` s en negativo; cono de medio ángulo `half` y largo `len`; frente a `front` px/s.

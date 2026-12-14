@@ -15,7 +15,12 @@
 //   · reparto de civiles (tabla para horde.js y ganchos del director de entities.js), población inicial,
 //     colisión simple del atrezo, bocas y cinta de la policía y su llegada en persecución;
 //   · ficha de sala, chiste de la revelación, resumen para el resultado y depuración (?debug&room=id).
-import { W, CIVIL, PLAYER, LOOT, ROOMS as CFG } from './config.js';
+//   · marea azul: abierto el camino (nunca en Cocito), tras ROOMS.blueWarn s de aviso el azul barre la pantalla
+//     en ROOMS.blueTimeout s desde el extremo opuesto a la salida ('N' de abajo arriba, 'E' de izquierda a
+//     derecha). blueWave() la describe; render.js la dibuja y game.js aplica sus consecuencias.
+// Todas las salas del descenso salen sólo por arriba ('N', at 195) o por la derecha ('E', at 420), alternas;
+// se entra por el borde opuesto ('S' o 'W').
+import { W, UI, CIVIL, PLAYER, LOOT, ROOMS as CFG } from './config.js';
 import { world } from './world.js';
 import { view, confine } from './view.js';
 import { joy } from './input.js';
@@ -32,8 +37,22 @@ import { clamp, clamp01, PI } from './util.js';
 import LIST from './rooms/index.js';
 
 export const HOME = 'calle';
+export const TOTAL_CIRCLES = 9;
+export const totalCircles = TOTAL_CIRCLES;
+export const LEGACY_ALIAS = {
+  oficinas: 'limbo',
+  plato: 'lujuria',
+  banco: 'avaricia',
+  congreso: 'fraude',
+};
 export const REG = {};
 for (const r of LIST) REG[r.id] = r;
+export const resolveId = id => (typeof id === 'string' ? LEGACY_ALIAS[id] || id : id);
+export const get = id => {
+  if (!id) return null;
+  if (typeof id === 'object' && id.id) return REG[resolveId(id.id)] || id;
+  return REG[resolveId(id)] || null;
+};
 
 const DIRS = { E: [1, 0], W: [-1, 0], N: [0, -1], S: [0, 1] };
 const OPP = { E: 'W', W: 'E', N: 'S', S: 'N' };
@@ -43,7 +62,7 @@ const R = {
   enterT: 0,          // world.t al entrar
   killsAt: 0,         // world.kills al entrar
   visits: 0,          // salas cruzadas en la partida: la cuota sube ROOMS.quotaStep por cada una
-  open: false, openT: 9, push: 0, sirened: false,
+  open: false, openT: 9, push: 0, sirened: false, blueT: 0,
   trail: [HOME], kills: {}, quotaSet: null, start: HOME,
   civ: {}, order: [], figs: [], mix: null, clockRoom: false,
   shapes: [], shapesKey: '',
@@ -62,16 +81,74 @@ function pushCombat(room) {
   if (combat.loot) callM(combat.loot, 'setTheme', room.id);
 }
 
+function roomMeta(room) {
+  if (!room) return null;
+  return {
+    id: room.id,
+    name: room.name,
+    short: room.short,
+    circle: room.circle ?? 0,
+    roman: room.roman ?? '',
+    phenomenon: room.phenomenon || '',
+    bossRoom: !!room.bossRoom,
+    quota: room.bossRoom ? 0 : (typeof room.quota === 'number' ? room.quota : CFG.quota),
+    totalCircles: TOTAL_CIRCLES,
+    visits: R.visits,
+  };
+}
+function notifyMusicRoom(room) {
+  if (!room) return;
+  try {
+    music?.setRoom?.(room.id, {
+      circle: room.circle ?? 0,
+      roman: room.roman ?? '',
+      phenomenon: room.phenomenon || '',
+      bossRoom: !!room.bossRoom,
+      totalCircles: TOTAL_CIRCLES,
+      visits: R.visits,
+      name: room.name,
+    });
+  } catch (e) { console.error('salas', e); }
+}
+
 // ════════════════════════════ Consulta ════════════════════════════
 export const current = () => R.cur;
+export const info = (room = R.cur) => roomMeta(typeof room === 'string' ? get(room) : room);
 export const transitioning = () => !!R.trans;
 export const exitsOpen = () => R.open;
-export const quota = () => (R.quotaSet != null ? R.quotaSet : CFG.quota + CFG.quotaStep * R.visits);
+// Lado de llegada por defecto (puertas de entrada alineadas con los arcos: 'S'/'N' en x 195, 'W'/'E' en y 420).
+const SIDE_AT = { N: 195, S: 195, E: 420, W: 420 };
+export const EXIT_SIDES = ['N', 'E'];
+
+// ════════════════════════════ Marea azul ════════════════════════════
+// { active, side, u, front, inBlue, urgent }: u 0…1 del barrido; front, posición del frente en pantalla
+// (y para 'N', x para 'E'); inBlue, el jugador queda detrás del frente. Sin salida abierta, inactiva.
+const BLUE_PHASES = new Set(['red', 'flight', 'snap', 'lucid', 'fall']);
+export function blueWave() {
+  const ex = R.cur && !R.cur.bossRoom && R.open && !R.trans && R.cur.exits && R.cur.exits[0];
+  if (!ex || !BLUE_PHASES.has(world.phase)) return { active: false, side: ex ? ex.side : null, u: 0, front: null, inBlue: false, urgent: false };
+  const u = clamp01((R.blueT - CFG.blueWarn) / CFG.blueTimeout), side = ex.side === 'E' ? 'E' : 'N';
+  const top = view.T + UI.band, front = side === 'N' ? view.H - u * (view.H - top) : u * W;
+  const p = world.player;
+  const inBlue = !!p && u > 0 && (side === 'N' ? p.y > front : p.x < front);
+  return { active: true, side, u, front, inBlue, urgent: u >= CFG.blueUrgent, warn: R.blueT < CFG.blueWarn };
+}
+export function quota(room = R.cur) {
+  const target = typeof room === 'string' ? get(room) : room;
+  if (!target || target.bossRoom) return 0;
+  if (target === R.cur && R.quotaSet != null) return R.quotaSet;
+  if (typeof target.quota === 'number') return target.quota;
+  return CFG.quota + CFG.quotaStep * R.visits;
+}
 export const roomKills = () => world.kills - R.killsAt;
 // Suscripción a la entrada en sala (combate: tema de botín, tablas propias…). fn(room, info) se llama al
 // empezar la ficha de la sala nueva, cuando ya es la activa, y en reset() con la sala de inicio.
 export function onEnter(fn) { R.listeners.push(fn); return () => { R.listeners = R.listeners.filter(f => f !== fn); }; }
-export function lootTheme() { return R.cur ? LOOT.themes[R.cur.id] || LOOT.themes[HOME] : null; }
+export function lootTheme(room = R.cur) {
+  const target = typeof room === 'string' ? get(room) : room;
+  const themes = (LOOT && LOOT.themes) || {};
+  return target ? themes[target.id] || themes[HOME] || null : null;
+}
 
 // ════════════════════════════ Reparto de civiles ════════════════════════════
 // Figuras: las de la sala reciben k = ROOM_K, ROOM_K + 1… por orden (like: 'id' comparte la de otra entrada);
@@ -121,16 +198,26 @@ function point(random, minDist) {
 // (los tramos de una sala cuentan desde que se entra), fichas de las figuras de sala, bocas como puntos en
 // fracciones del campo, bordes de los grupos, formas y topes propios si la sala los trae.
 export function spawnTable(room = R.cur) {
-  const t0 = R.clockRoom ? R.enterT : 0, T = { id: room.id, mix: R.mix.map(([s, w]) => [t0 + s, w]) };
+  const target = typeof room === 'string' ? get(room) : (room && room.id ? get(room.id) || room : R.cur);
+  if (!target) return null;
+  const isCur = target === R.cur && R.order.length > 0;
+  const rs = isCur ? { civ: R.civ, order: R.order } : roster(target);
+  const mix = isCur ? R.mix : (target.mix && target.mix.length ? target.mix : [[0, Object.fromEntries(rs.order.map(id => [id, 1]))]]);
+  const clockRoom = isCur ? R.clockRoom : (target.clock || 'room') === 'room';
+  const t0 = clockRoom ? (isCur ? R.enterT : 0) : 0;
+  const T = { id: target.id, mix: mix.map(([s, w]) => [t0 + s, w]) };
   const defs = {};
-  for (const id of R.order) {
-    const c = R.civ[id];
+  for (const id of rs.order) {
+    const c = rs.civ[id];
     if (c.k === CIVIL[id]?.k && c.ai === id && (!c.stats || c.stats === CIVIL[id])) continue;
-    const { k, r, v, hp, dmg, pts, type: ai, gore } = civilDef(id);
-    defs[id] = { k, r, v, hp, dmg, pts, ai, gore };
+    const ai = c.ai || 'A';
+    const d = { ...(CIVIL[ai] || CIVIL.A), ...(c.stats || {}), k: c.k, type: ai, rk: c.id };
+    if (c.k >= ROOM_K) d.gore = c.k;
+    const { k, r, v, hp, dmg, pts, type, gore } = d;
+    defs[id] = { k, r, v, hp, dmg, pts, ai: type, gore };
   }
   if (Object.keys(defs).length) T.defs = defs;
-  if (room.spawns && room.spawns.length) {
+  if (target.spawns && target.spawns.length) {
     // Las fracciones se leen con el encuadre vigente, sin reiniciar los grupos al redimensionar.
     let key, points;
     Object.defineProperty(T, 'points', { enumerable: true, get() {
@@ -140,7 +227,7 @@ export function spawnTable(room = R.cur) {
       if (key === fit) return points;
       key = fit; points = [];
       const raw = [];
-      for (const [x, y, w = 0, h = 0] of room.spawns) for (const u of w > 60 || h > 60 ? [0.2, 0.5, 0.8] : [0.5]) {
+      for (const [x, y, w = 0, h = 0] of target.spawns) for (const u of w > 60 || h > 60 ? [0.2, 0.5, 0.8] : [0.5]) {
         const q = E.mapStreet(x + w * (w >= h ? u : 0.5), y + h * (h > w ? u : 0.5));
         const cx = clamp(q.x, x0, x1), cy = clamp(q.y, y0, y1);
         raw.push({ cx, cy, pt: [clamp01((cx - x0) / (x1 - x0)), clamp01((cy - y0) / (y1 - y0))] });
@@ -150,9 +237,9 @@ export function spawnTable(room = R.cur) {
       return points;
     } });
   }
-  if (room.edges) T.edges = room.edges;
-  if (room.forms) T.forms = room.forms.map(([s, w]) => [t0 + s, w]);
-  if (room.cap) T.cap = room.cap;
+  if (target.edges) T.edges = target.edges;
+  if (target.forms) T.forms = target.forms.map(([s, w]) => [t0 + s, w]);
+  if (target.cap) T.cap = target.cap;
   return T;
 }
 
@@ -292,27 +379,40 @@ function bakeAll(room) {
   for (const j of [...floorJobs(room), ...figJobs(), ...partJobs(room)]) try { j(); } catch (e) { console.error('sala ' + room.id, e); }
   return performance.now() - t0;
 }
-function emit(room) { for (const f of R.listeners) call(f, room, { visits: R.visits, quota: quota() }); }
+function emit(room) {
+  const meta = {
+    visits: R.visits,
+    quota: quota(room),
+    circle: room.circle ?? 0,
+    roman: room.roman ?? '',
+    phenomenon: room.phenomenon || '',
+    bossRoom: !!room.bossRoom,
+    totalCircles: TOTAL_CIRCLES,
+  };
+  for (const f of R.listeners) call(f, room, meta);
+}
 function enterState(room, enterT = world.t) {
   R.cur = room; R.enterT = enterT; R.killsAt = world.kills;
-  R.open = false; R.openT = 9; R.push = 0; R.sirened = false;
+  R.open = false; R.openT = 9; R.push = 0; R.sirened = false; R.blueT = 0;
   install(room);
   pushCombat(room);
-  callM(music, 'setRoom', room.id, { visits: R.visits, name: room.name });
+  notifyMusicRoom(room);
   emit(room);
 }
 
 // Arranque (main.js, tras el horneado de carga): la calle ya está horneada.
 export function init() {
-  R.cur = REG[HOME]; install(R.cur); R.trail = [HOME];
+  R.cur = get(HOME); install(R.cur); R.trail = [R.cur.id];
   pushCombat(R.cur);
+  notifyMusicRoom(R.cur);
   const q = new URLSearchParams(location.search);
-  if (q.has('debug') && REG[q.get('room')]) R.start = q.get('room');
+  const req = q.has('debug') ? get(q.get('room')) : null;
+  if (req) R.start = req.id;
 }
 // Partida nueva, reintento o portada: vuelve a la sala de inicio (la calle). Si hace falta hornearla se hace
 // aquí mismo, de una vez (unos 80 ms en un portátil): es el instante de un botón, no de juego.
 export function reset() {
-  const home = REG[R.start] || REG[HOME];
+  const home = get(R.start) || get(HOME);
   const baking = R.trans?.stage === 'hold';
   if (baking) callM(music, 'roomCard', false);
   R.trans = null;
@@ -350,7 +450,8 @@ function gatePos(ex) {
 }
 function pushing(ex, p) {
   if (!joy.active || joy.mag < 0.15 || !p) return false;
-  const f = view.field, g = gatePos(ex), m = CFG.gate, k = 0.35;
+  // Basta con rozar el hueco con el cuerpo. Se sigue exigiendo empujar hacia fuera en el borde.
+  const f = view.field, g = gatePos(ex), m = CFG.gate + PLAYER.r, k = 0.35;
   switch (ex.side) {
     case 'E': return p.x >= f.x1 - 0.5 && Math.abs(p.y - g.y) <= m && joy.dx > k;
     case 'W': return p.x <= f.x0 + 0.5 && Math.abs(p.y - g.y) <= m && joy.dx < -k;
@@ -359,33 +460,37 @@ function pushing(ex, p) {
   }
 }
 function openExits() {
-  R.open = true; R.openT = 0;
-  play('sala_abre', { room: R.cur.id, quota: quota(), exits: R.cur.exits.length, to: R.cur.exits.map(x => x.to) });
+  if (!R.cur || R.cur.bossRoom || !(R.cur.exits && R.cur.exits.length)) return;
+  R.open = true; R.openT = 0; R.blueT = 0;
+  play('sala_abre', { room: R.cur.id, quota: quota(), exits: R.cur.exits.length, to: R.cur.exits.map(x => resolveId(x.to)) });
 }
 // Paso de simulación en rojo y en la huida (game.js runStep, al final).
 export function step(dt) {
   if (R.trans || !R.cur) return;
   const ph = world.phase; if (ph !== 'red' && ph !== 'flight') return;
-  const exits = R.cur.exits || [];
-  if (!R.open && exits.length && roomKills() >= quota()) openExits();
+  const exits = R.cur.bossRoom ? [] : (R.cur.exits || []);
+  if (!R.open && !R.cur.bossRoom && exits.length && roomKills() >= quota()) openExits();
   if (R.openT < 9) R.openT += dt;
+  // marea azul: corre sólo aquí (game.js no llama a step durante el barrido, el Modo Demonio ni un bestial)
+  if (R.open && !R.cur.bossRoom && exits.length) R.blueT = Math.min(CFG.blueWarn + CFG.blueTimeout, R.blueT + dt);
   // la policía que viene detrás: sirena ROOMS.siren s antes del coche
   const due = Pz.followDue();
   if (due != null && !R.sirened && world.t >= due - CFG.siren) { R.sirened = true; play('sala_sigue', { level: world.level, room: R.cur.id }); }
-  if (!R.open) return;
+  if (!R.open || R.cur.bossRoom) return;
   let hit = null; for (const ex of exits) if (pushing(ex, world.player)) { hit = ex; break; }
   if (!hit) { R.push = 0; return; }
   R.push += dt;
   if (R.push >= CFG.push) start(hit);
 }
 function start(ex) {
-  const to = REG[ex.to]; if (!to) return;
+  const to = get(ex && ex.to); if (!to) return;
   const p = world.player;
   R.trans = { stage: 'out', t: 0, side: ex.side, from: R.cur, to, jobs: [], total: 0, w0: performance.now(), bakeMs: 0, frames: 0 };
-  R.push = 0;
+  R.push = 0; R.blueT = 0; // la marea se reinicia limpia al cruzar
   world.bullets.length = 0; world.flashes.length = 0; world.sniper = null; world.strike = null; world.hitstop = 0; world.doubleT = 0;
   world.shake = { amp: 0, t: 0, dur: 0 };
   p.push = null; p.strikeT = 9; p.hurtT = 9; p.invuln = 0; p.bulletImm = 0;
+  notifyMusicRoom(to);
   play('sala_cruza', { from: R.cur.id, to: to.id, side: ex.side, ink: world.ink });
   play('sala_pagina', { stage: 'out', side: ex.side });
 }
@@ -393,23 +498,27 @@ const dur = s => (view.reduced ? CFG.fade : CFG[s]);
 // Final de «tapar»: la sala vieja se queda atrás y la nueva pasa a ser la activa (sin hornear todavía).
 function swap(T) {
   const old = R.cur;
+  const to = get(T.to); if (!to) return;
+  T.to = to;
   R.kills[old.id] = (R.kills[old.id] || 0) + roomKills();
   G.clearAll();
   if (combat.loot) callM(combat.loot, 'clear'); // el botín del suelo se queda atrás con los restos
   Object.assign(world, { ents: [], bullets: [], flashes: [], vehicles: [], tape: false, tank: false, sniper: null, strike: null, hitstop: 0, doubleT: 0 });
   unload();
-  R.visits++; R.trail.push(T.to.id);
-  enterState(T.to);
+  R.visits++; R.trail.push(to.id);
+  enterState(to);
   T.floorKey = [null, null];
   const mark = (pal, H, s) => { T.floorKey[pal] = H + '|' + s; };
-  T.jobs = [...floorJobs(T.to, mark), ...figJobs(), ...partJobs(T.to)]; T.total = T.jobs.length; T.nFloor = 2;
+  T.jobs = [...floorJobs(to, mark), ...figJobs(), ...partJobs(to)]; T.total = T.jobs.length; T.nFloor = 2;
   Pz.followInto(CFG.follow);
   E.director.next = world.t + 0.8;
-  callM(music, 'roomCard', true, T.to.id);
+  callM(music, 'roomCard', true, to.id);
 }
 function arrive(T) {
-  populate(T.to);
-  callM(music, 'roomCard', false, T.to.id);
+  const to = get(T.to) || T.to;
+  populate(to);
+  notifyMusicRoom(to);
+  callM(music, 'roomCard', false, to.id);
   play('sala_pagina', { stage: 'in', side: T.side });
 }
 function finish(T) {
@@ -421,7 +530,7 @@ function finish(T) {
 }
 // Puntos de la entrada en la sala nueva: fuera del borde y walkIn px dentro del campo, a la altura de su puerta.
 function edgePoint(side, room, out) {
-  const ex = (room.exits || []).find(x => x.side === side) || { side }, g = gatePos(ex), f = view.field, pl = view.play, k = CFG.walkIn;
+  const ex = (room.exits || []).find(x => x.side === side) || { side, at: SIDE_AT[side] }, g = gatePos(ex), f = view.field, pl = view.play, k = CFG.walkIn;
   if (side === 'W') return out ? { x: pl.x0 - 20, y: g.y } : { x: f.x0 + k, y: g.y };
   if (side === 'E') return out ? { x: pl.x1 + 20, y: g.y } : { x: f.x1 - k, y: g.y };
   if (side === 'N') return out ? { x: g.x, y: pl.y0 - 20 } : { x: g.x, y: f.y0 + k };
@@ -562,17 +671,17 @@ function card(c, p, T, ox, oy, full) {
   const room = T.to, H = view.H, cy = H * 0.45, cd = room.card || {};
   if (full) { c.fillStyle = p.paper; c.fillRect(-30, -30, W + 60, H + 60); }
   c.save(); c.translate(ox, oy);
-  txt(c, (cd.kicker || 'SALA').toUpperCase(), W / 2, cy - 52, 'bold 10px ' + SANS, p.dark, 'center', 2.2);
+  txt(c, (cd.kicker || 'CELLA').toUpperCase(), W / 2, cy - 52, 'bold 10px ' + SANS, p.dark, 'center', 2.2);
   txt(c, room.name, W / 2, cy, fitFont('italic', 36, room.name, 330 - view.L - view.R), p.dark);
   c.fillStyle = p.ink; c.fillRect(W / 2 - 30, cy + 16, 60, 0.8);
   if (cd.line) txt(c, cd.line, W / 2, cy + 48, fitFont('italic', 19, cd.line, 320), p.dark);
   // cruz de registro
   const rx = W / 2, ry = cy + 84;
   c.strokeStyle = p.ink; c.lineWidth = 0.7; c.beginPath(); c.arc(rx, ry, 5, 0, 2 * PI); c.moveTo(rx - 9, ry); c.lineTo(rx + 9, ry); c.moveTo(rx, ry - 9); c.lineTo(rx, ry + 9); c.stroke();
-  // horneado largo (teléfono lento): «IMPRIMIENDO» y la barra, como la carga
+  // horneado largo (teléfono lento): «IMPRIMENS» y la barra, como la carga
   if (full && T.stage === 'hold' && T.t > dur('hold') && T.total) {
     const w = 120, x = W / 2 - w / 2, y = H * 0.66, u = 1 - T.jobs.length / T.total;
-    txt(c, 'IMPRIMIENDO', W / 2, y - 8, 'bold 9px ' + SANS, p.dark, 'center', 1.6);
+    txt(c, 'IMPRIMENS', W / 2, y - 8, 'bold 9px ' + SANS, p.dark, 'center', 1.6);
     c.fillStyle = p.ink; c.fillRect(x, y, w, 5); c.fillStyle = p.paper; c.fillRect(x + 1, y + 1, w - 2, 3); c.fillStyle = p.ink; c.fillRect(x, y, w * u, 5);
   }
   c.restore();
@@ -583,10 +692,10 @@ function card(c, p, T, ox, oy, full) {
 let ARROW = null;
 const DASH = [5, 4], NO_DASH = [];
 export function drawExits(c, pal, t) {
-  if (!R.open || !R.cur || (R.trans && R.trans.stage !== 'out')) return;
+  if (!R.open || !R.cur || R.cur.bossRoom || !(R.cur.exits && R.cur.exits.length) || (R.trans && R.trans.stage !== 'out')) return;
   const ph = world.phase; if (ph !== 'red' && ph !== 'flight' && ph !== 'snap' && ph !== 'lucid') return;
   if (!ARROW) ARROW = new Path2D('M0 0L-15 -12L-15 -4.6L-30 -4.6L-30 4.6L-15 4.6L-15 12Z');
-  const p = PALS[pal], wob = view.reduced ? 0 : 2.5 * Math.sin(t * 2 * PI * 1.4), born = clamp01(R.openT / 0.3);
+  const p = PALS[pal], wob = view.reduced ? 0 : 2.5 * Math.sin(t * 2 * PI * 1.4), born = view.reduced || R.blueT >= CFG.blueWarn ? 1 : clamp01(R.openT / 0.3);
   for (const ex of R.cur.exits) {
     const g = gatePos(ex), [dx, dy] = DIRS[ex.side], tx = g.x - dx * 3 + dx * wob, ty = g.y - dy * 3 + dy * wob;
     const s = view.reduced ? 1 : 1 + 0.6 * (1 - born) ** 2;
@@ -596,16 +705,27 @@ export function drawExits(c, pal, t) {
       c.lineJoin = 'round';
       c.strokeStyle = p.paper; c.lineWidth = 4; c.stroke(ARROW);
       c.fillStyle = CFG.ink; c.fill(ARROW);
-      c.strokeStyle = CFG.inkDark; c.lineWidth = 1.2; c.stroke(ARROW);
+      c.strokeStyle = '#072C20'; c.lineWidth = 1.6; c.stroke(ARROW);
       c.restore();
     }
+    // Galones a ambos lados del umbral: siguen visibles aunque el jugador tape la flecha.
+    c.save(); c.translate(g.x, g.y); c.rotate(Math.atan2(dy, dx));
+    c.globalAlpha = born; c.lineJoin = 'round'; c.beginPath();
+    for (const side of [-1, 1]) {
+      const offset = side * (CFG.gate - 9);
+      for (const d of [7, 17]) {
+        c.moveTo(-d - 7 + wob, offset - 8); c.lineTo(-d + wob, offset); c.lineTo(-d - 7 + wob, offset + 8);
+      }
+    }
+    c.strokeStyle = '#072C20'; c.lineWidth = 6; c.stroke();
+    c.strokeStyle = CFG.ink; c.lineWidth = 3; c.stroke(); c.restore();
     // umbral
     c.save(); c.globalAlpha = 0.9 * born; c.setLineDash(DASH); c.strokeStyle = CFG.ink; c.lineWidth = 2; c.beginPath();
     const m = CFG.gate, e = 1.5;
     if (dx) { const x = g.x - dx * e; c.moveTo(x, g.y - m); c.lineTo(x, g.y + m); } else { const y = g.y - dy * e; c.moveTo(g.x - m, y); c.lineTo(g.x + m, y); }
     c.stroke(); c.setLineDash(NO_DASH); c.restore();
     // rótulo del destino
-    const to = REG[ex.to], name = to ? to.short : ex.to, font = 'bold 9px ' + SANS;
+    const to = get(ex.to), name = to ? (to.toward || 'AD ' + to.short) : ex.to, font = 'bold 9px ' + SANS;
     let lx, ly, al;
     if (ex.side === 'E') { lx = g.x - 40; ly = g.y + 3; al = 'right'; }
     else if (ex.side === 'W') { lx = g.x + 40; ly = g.y + 3; al = 'left'; }
@@ -617,32 +737,36 @@ export function drawExits(c, pal, t) {
     c.save(); c.globalAlpha = born;
     c.fillStyle = p.paper; c.globalAlpha = 0.92 * born; c.fillRect(bx, ly - 10, w, 14);
     c.globalAlpha = born; c.fillStyle = CFG.inkDark; c.fillRect(bx, ly + 4, w, 1);
-    txt(c, name, lx, ly, font, CFG.inkDark, al, 1.4);
+    txt(c, name, lx, ly, font, '#072C20', al, 1.4);
     c.restore();
   }
 }
 
-// Aviso del HUD (hud.js runHUD), centrado sobre la regla de fase: «SALA · bajas / cuota» y, abiertas,
-// «SALIDAS ABIERTAS» en tinta de botín con un triángulo por puerta, estampado con doble registro 300 ms.
+// Fila propia entre la cadena (hasta T+44) y la regla de fase (T+64).
 export function drawHUD(c, p, alpha, t) {
-  if (!R.cur || !R.cur.exits || !R.cur.exits.length || R.trans) return;
-  const y = view.T + 61, a0 = c.globalAlpha, font = 'bold 8px ' + SANS;
-  if (!R.open) { txt(c, `${R.cur.short} · ${Math.min(roomKills(), quota())} / ${quota()}`, W / 2, y, font, p.dark, 'center', 0.8); return; }
-  const stamp = R.openT < 0.3 && !view.reduced, label = 'SALIDAS ABIERTAS';
-  for (let pass = stamp ? 0 : 1; pass < 2; pass++) {
-    const o = pass ? 0 : 2;
-    c.globalAlpha = alpha * (pass ? 1 : 0.5);
-    txt(c, label, W / 2 + o, y + o, font, CFG.inkDark, 'center', 1);
-    if (!meter) meter = document.createElement('canvas').getContext('2d');
-    meter.font = font; const hw = (meter.measureText(label).width + label.length) / 2 + 8;
-    let i = 0;
-    for (const ex of R.cur.exits) {
-      const [dx, dy] = DIRS[ex.side], cx = W / 2 + o + hw + 9 * i++, cy = y - 3 + o;
-      c.save(); c.translate(cx, cy); c.rotate(Math.atan2(dy, dx)); c.beginPath(); c.moveTo(4, 0); c.lineTo(-3, -3.6); c.lineTo(-3, 3.6); c.closePath();
-      c.fillStyle = CFG.ink; c.fill(); c.strokeStyle = CFG.inkDark; c.lineWidth = 0.8; c.stroke(); c.restore();
-    }
+  if (!R.cur || R.cur.bossRoom || !R.cur.exits?.length || R.trans) return;
+  const x = W / 2, y = view.T + 58;
+  if (!R.open) {
+    const title = R.cur.roman ? `${R.cur.roman} · ${R.cur.short}` : R.cur.short;
+    txt(c, `${title} · ${Math.min(roomKills(), quota())} / ${quota()}`, x, y, 'bold 9px ' + SANS, p.dark, 'center', 0.6);
+    return;
   }
-  c.globalAlpha = a0;
+  const bw = blueWave(), fuge = bw.active && !bw.warn;
+  const urgent = bw.inBlue || bw.urgent;
+  const label = fuge ? 'EXITVS PATET · FVGE' : 'EXITVS PATET';
+  const half = fuge ? 65 : 48;
+  c.save();
+  c.globalAlpha = alpha;
+  c.fillStyle = '#072C20';
+  c.fillRect(x - half, y - 11, 2 * half, 15);
+  txt(c, label, x - 8, y, 'bold 9.5px ' + SANS, urgent ? CFG.ink : p.paper, 'center', 0.5);
+  // Flecha dibujada a mano para no depender de glifos diminutos en el teléfono.
+  c.translate(x + half - 10, y - 3.5);
+  if (R.cur.exits[0].side === 'N') c.rotate(-PI / 2);
+  if (urgent && !view.reduced) c.translate(1.5 * Math.sin(t * PI * 3), 0);
+  c.beginPath(); c.moveTo(-5, 0); c.lineTo(4, 0); c.moveTo(0, -4); c.lineTo(4, 0); c.lineTo(0, 4);
+  c.strokeStyle = CFG.ink; c.lineWidth = 2; c.stroke();
+  c.restore();
 }
 
 // Chiste de la revelación (game.js draw, sobre el mundo y bajo la banda): aparece con «Eran personas.».
@@ -656,53 +780,127 @@ export function drawReveal(c, seqT) {
 // Lo que una sala puede usar al dibujar en tiempo de juego (revelación, vista de depuración).
 export const KIT = { map: (x, y) => E.mapStreet(x, y), get s() { return E.mapStreet(1, 0).x - E.mapStreet(0, 0).x; }, view, get SERIF() { return SERIF; }, get SANS() { return SANS; }, txt, ink: CFG.ink, inkDark: CFG.inkDark };
 
-// Resultado: salas en orden de primera visita con sus bajas.
+// Resultado: salas en orden de primera visita con sus bajas y progreso de círculos.
 export function summary() {
   const k = { ...R.kills }; if (R.cur) k[R.cur.id] = (k[R.cur.id] || 0) + roomKills();
   const ids = [...new Set(R.trail)];
-  return { visits: R.visits, rooms: ids.map(id => ({ id, short: REG[id] ? REG[id].short : id, kills: k[id] || 0 })) };
+  const rooms = ids.map(id => {
+    const rm = get(id);
+    return {
+      id,
+      short: rm ? rm.short : id,
+      kills: k[id] || 0,
+      circle: rm ? (rm.circle ?? 0) : 0,
+      roman: rm ? (rm.roman ?? '') : '',
+      phenomenon: rm ? (rm.phenomenon || '') : '',
+      bossRoom: !!(rm && rm.bossRoom),
+    };
+  });
+  const circle = R.cur ? (R.cur.circle ?? 0) : 0;
+  return {
+    visits: R.visits,
+    totalCircles: TOTAL_CIRCLES,
+    circle,
+    roman: R.cur ? (R.cur.roman ?? '') : '',
+    phenomenon: R.cur ? (R.cur.phenomenon || '') : '',
+    bossRoom: !!(R.cur && R.cur.bossRoom),
+    rooms,
+  };
 }
 
 // ════════════════════════════ Depuración (?debug) ════════════════════════════
-// Revisión de una definición: lista de problemas (vacía si está bien). insanity.rooms.check('congreso').
+// Revisión de una definición: lista de problemas (vacía si está bien). insanity.rooms.check('fraude').
 export function check(room) {
-  const out = [], need = ['id', 'name', 'short', 'floor'];
-  for (const k of need) if (!room[k]) out.push('falta ' + k);
-  if (room.floor && typeof room.floor !== 'function') out.push('floor no es función');
-  const figs = (room.civilians || []).filter(c => c.k == null && !c.like);
+  const r = typeof room === 'string' ? get(room) || {} : (room || {});
+  const out = [], need = ['id', 'name', 'short', 'floor', 'card', 'population', 'edges', 'parts', 'exits'];
+  for (const k of need) if (r[k] == null) out.push('falta ' + k);
+  if (r.floor && typeof r.floor !== 'function') out.push('floor no es función');
+  if (r.card && (!r.card.kicker || !r.card.line)) out.push('card debe tener kicker y line');
+  if (typeof r.circle !== 'number' || r.circle < 0 || r.circle > TOTAL_CIRCLES) out.push(`circle inválido (${r.circle})`);
+  if (typeof r.roman !== 'string') out.push('falta roman');
+  if (!r.phenomenon) out.push('falta phenomenon');
+  if (r.population && !Array.isArray(r.population.at)) out.push('population.at debe ser lista');
+  if (r.bossRoom) {
+    if (r.exits && r.exits.length) out.push('bossRoom no debe tener salidas');
+    if (r.quota !== 0) out.push('bossRoom debe tener quota 0');
+  } else if (r.exits && r.exits.length && (typeof r.quota !== 'number' || r.quota < 20)) {
+    out.push(`quota debe ser >= 20 para salas con salida (es ${r.quota})`);
+  }
+  const figs = (r.civilians || []).filter(c => c.k == null && !c.like);
   if (figs.length > CFG.figures) out.push(`${figs.length} figuras propias: el tope es ${CFG.figures}`);
-  for (const c of room.civilians || []) {
+  for (const c of r.civilians || []) {
     if (!c.id) out.push('civil sin id');
     if (c.k == null && !c.like && (typeof c.human !== 'function' || typeof c.delirium !== 'function')) out.push(c.id + ': faltan human/delirium');
     if (c.ai && !'ABCD'.includes(c.ai)) out.push(c.id + ': ai debe ser A, B, C o D');
-    const own = room.parts || {};
+    const own = r.parts || {};
     for (const v of ['frontal', 'lateral', 'desgarro', 'torso']) for (const n of (c.gore && c.gore[v]) || []) if (!partNames.includes(n) && !own[n]) out.push(`${c.id}: pieza desconocida «${n}»`);
   }
-  for (const [n, d] of Object.entries(room.parts || {})) if (!d || typeof d.draw !== 'function') out.push(`pieza «${n}»: falta draw`);
-  for (const [s, w] of room.mix || []) for (const id of Object.keys(w)) if (!(room.civilians || []).some(c => c.id === id)) out.push(`mix ${s}: tipo desconocido «${id}»`);
-  for (const pt of (room.population && room.population.at) || []) if (pt[2] && !(room.civilians || []).some(c => c.id === pt[2])) out.push(`population: tipo desconocido «${pt[2]}»`);
-  if (room.edges && [...room.edges].some(e => !'NSWE'.includes(e))) out.push('edges contiene borde desconocido: ' + room.edges);
-  for (const [s, w] of room.forms || []) for (const f of Object.keys(w)) if (!['marcha', 'estampida', 'corro'].includes(f)) out.push(`forms ${s}: forma desconocida «${f}»`);
-  if (room.id && !LOOT.themes[room.id]) out.push('falta tema de botín para ' + room.id);
-  for (const ex of room.exits || []) { if (!DIRS[ex.side]) out.push('salida con lado ' + ex.side); if (!REG[ex.to]) out.push('salida a sala desconocida ' + ex.to); }
-  if (room.police) for (const m of ['N', 'S', 'W', 'E']) if (!room.police.mouths || !room.police.mouths[m]) out.push('policía: falta la boca ' + m);
+  for (const [n, d] of Object.entries(r.parts || {})) if (!d || typeof d.draw !== 'function') out.push(`pieza «${n}»: falta draw`);
+  for (const [s, w] of r.mix || []) for (const id of Object.keys(w)) if (!(r.civilians || []).some(c => c.id === id)) out.push(`mix ${s}: tipo desconocido «${id}»`);
+  for (const pt of (r.population && r.population.at) || []) if (pt[2] && !(r.civilians || []).some(c => c.id === pt[2])) out.push(`population: tipo desconocido «${pt[2]}»`);
+  if (r.edges && [...r.edges].some(e => !'NSWE'.includes(e))) out.push('edges contiene borde desconocido: ' + r.edges);
+  for (const [s, w] of r.forms || []) for (const f of Object.keys(w)) if (!['marcha', 'estampida', 'corro'].includes(f)) out.push(`forms ${s}: forma desconocida «${f}»`);
+  if (r.id && !(LOOT && LOOT.themes && LOOT.themes[r.id])) out.push('falta tema de botín para ' + r.id);
+  for (const ex of r.exits || []) {
+    if (!DIRS[ex.side]) out.push('salida con lado ' + ex.side);
+    if (!get(ex.to)) out.push('salida a sala desconocida ' + ex.to);
+    // descenso: toda sala no-jefe sale sólo por arriba ('N', at 195) o por la derecha ('E', at 420)
+    if (!r.bossRoom && !EXIT_SIDES.includes(ex.side)) out.push(`salida ${ex.side}: sólo se admite 'N' o 'E'`);
+    if (!r.bossRoom && ex.at != null && ex.at !== SIDE_AT[ex.side]) out.push(`salida ${ex.side}: at debe ser ${SIDE_AT[ex.side]} (es ${ex.at})`);
+    if (!r.bossRoom && EXIT_SIDES.includes(ex.side)) for (const pr of r.props || []) if (pr.solid !== false && blocksGate(pr, ex)) out.push(`atrezo «${pr.id}» obstruye la salida ${ex.side}`);
+  }
+  if (r.police) for (const m of ['N', 'S', 'W', 'E']) if (!r.police.mouths || !r.police.mouths[m]) out.push('policía: falta la boca ' + m);
   return out;
+}
+// ¿Ocupa el atrezo el umbral de una salida? Franja de 140 px hacia dentro desde el borde, ±(gate + 12) en el eje.
+function blocksGate(pr, ex) {
+  const m = CFG.gate + 12, depth = 140, at = ex.at ?? SIDE_AT[ex.side];
+  const zone = ex.side === 'N' ? [at - m, 0, at + m, depth] : [390 - depth, at - m, 390, at + m];
+  let b;
+  if (pr.rect) { const [x, y, w, h] = pr.rect; b = [x, y, x + w, y + h]; }
+  else if (pr.circle) { const [x, y, r] = pr.circle; b = [x - r, y - r, x + r, y + r]; }
+  else return false;
+  return b[0] < zone[2] && b[2] > zone[0] && b[1] < zone[3] && b[3] > zone[1];
 }
 export const debug = {
   list: () => Object.keys(REG),
-  state: () => ({ room: R.cur && R.cur.id, kills: roomKills(), quota: quota(), open: R.open, visits: R.visits, stage: R.trans && R.trans.stage, trail: [...R.trail], last: R.last, figures: R.figs.map(f => f.k), ready: R.figs.every(f => figureReady(f.k)), roomCels: roomStats.cels, roomMiB: +(roomStats.bytes / 1048576).toFixed(2), linked: { horde: !!combat.horde, loot: !!combat.loot } }),
-  open() { if (R.cur && !R.open && !R.trans) openExits(); },
+  aliases: () => ({ ...LEGACY_ALIAS }),
+  totalCircles: TOTAL_CIRCLES,
+  get,
+  info,
+  state: () => ({
+    room: R.cur && R.cur.id,
+    circle: R.cur ? (R.cur.circle ?? 0) : 0,
+    roman: R.cur ? (R.cur.roman ?? '') : '',
+    phenomenon: R.cur ? (R.cur.phenomenon || '') : '',
+    bossRoom: !!(R.cur && R.cur.bossRoom),
+    totalCircles: TOTAL_CIRCLES,
+    kills: roomKills(), quota: quota(), open: R.open, visits: R.visits,
+    stage: R.trans && R.trans.stage, trail: [...R.trail], last: R.last,
+    figures: R.figs.map(f => f.k), ready: R.figs.every(f => figureReady(f.k)),
+    roomCels: roomStats.cels, roomMiB: +(roomStats.bytes / 1048576).toFixed(2),
+    linked: { horde: !!combat.horde, loot: !!combat.loot },
+  }),
+  open() { if (R.cur && !R.cur.bossRoom && R.cur.exits && R.cur.exits.length && !R.open && !R.trans) openExits(); },
+  // Marea azul al instante en u (0…1): abre la salida si hace falta. insanity.debug.blueWave(0.5).
+  blueWave(u = 0.5) {
+    if (!R.cur || R.cur.bossRoom || !(R.cur.exits && R.cur.exits.length) || R.trans) return blueWave();
+    if (!R.open) openExits();
+    R.blueT = CFG.blueWarn + clamp01(u) * CFG.blueTimeout;
+    return blueWave();
+  },
   quota(n = null) { R.quotaSet = n; },
   // Cruce inmediato a la sala id (en rojo o en la huida), por la puerta que lleva a ella o por el lado dado.
   go(id, side) {
-    if (R.trans || !REG[id] || (world.phase !== 'red' && world.phase !== 'flight')) return false;
-    const ex = (R.cur.exits || []).find(x => x.to === id) || { side: side || (REG[HOME].exits.find(x => x.to === id) || { side: 'E' }).side, to: id };
+    const target = get(id);
+    if (R.trans || !target || (world.phase !== 'red' && world.phase !== 'flight')) return false;
+    const ex = (R.cur.exits || []).find(x => resolveId(x.to) === target.id) || { side: side || 'N', to: target.id };
     start(ex); return true;
   },
-  start(id) { if (REG[id]) R.start = id; },
-  check: id => check(REG[id] || {}),
+  start(id) { const target = get(id); if (target) R.start = target.id; },
+  check: id => check(get(id) || {}),
   // Vista de figuras y atrezo de una sala, horneándola al momento (main.js ?debug&room=id&lineup).
-  lineup(id) { const room = REG[id]; if (!room) return 0; unload(); R.trans = null; enterState(room); return bakeAll(room); },
+  lineup(id) { const room = get(id); if (!room) return 0; unload(); R.trans = null; enterState(room); return bakeAll(room); },
 };
 // Lámina de comprobación para quien dibuja la sala: fondo, colisiones, bocas, puertas, cada civil en sus tres
 // vistas y en paso, y sus piezas propias. Tinta pal.

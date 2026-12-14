@@ -3,7 +3,7 @@ import { PLAYER } from './config.js';
 
 export const world = {
   ink: 0,             // 0 azul, 1 rojo: interruptor de tinta en tiempo de ejecución
-  phase: 'loading',   // loading title walk snap red lucid flight fall reveal result
+  phase: 'loading',   // loading title walk snap red lucid flight fall reveal victory result
   t: 0,               // reloj de partida desde la primera ruptura (corre también en la huida)
   phaseT: 0,          // tiempo dentro de la fase de simulación actual
   player: null,
@@ -19,6 +19,10 @@ export const world = {
   sniper: null,
   strike: null,       // {dir, t, sector, range, side, …}
   heatAny: false,
+  peakHeat: 0,
+  victory: false,
+  circlesCleared: 0,
+  victoryBonus: 0,
 };
 
 export function newPlayer(x, y) {
@@ -34,7 +38,7 @@ export function resetRun() {
     t: 0, phaseT: 0, ents: [], bullets: [], flashes: [], vehicles: [], tape: false, tank: false,
     heatPts: 0, level: 0, levelStamp: 0, score: 0, chain: 0, chainT: 0, frenzy: false, kills: 0, agents: 0,
     madness: 1, madT: 0, madHold: 0, bonus: 0, bonusT: 0, hitstop: 0, doubleT: 0, nextId: 1, order: 0, flightT: 0,
-    sniper: null, strike: null, heatAny: false,
+    sniper: null, strike: null, heatAny: false, peakHeat: 0, victory: false, circlesCleared: 0, victoryBonus: 0,
   });
   world.shake = { amp: 0, t: 0, dur: 0 };
 }

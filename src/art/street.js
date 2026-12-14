@@ -82,7 +82,7 @@ function street(c,p){
  }
  at(c,385,75,1,pi/2,()=>{
   for(let i=0;i<11;i++){let x=i*14;box(c,x,0,14,34,i%2?I:F);oval(c,x+7,34,7,6,i%2?I:F)}
-  box(c,0,0,154,29,F);stroke(c,'M0 0H154V29H0Z',I,.9);c.font='bold 17px Times New Roman';c.fillStyle=I;c.fillText('C A F É   17',31,22)
+  box(c,0,0,154,29,F);stroke(c,'M0 0H154V29H0Z',I,.9);c.font='bold 17px Times New Roman';c.fillStyle=I;c.fillText('T A B E R N A',22,22)
  });
  c.restore()
 }

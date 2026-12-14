@@ -1,6 +1,7 @@
 // Recetas de efectos (AUDIO §4). Todo sintetizado; nada en archivos.
 // snd(nombre, opciones) es la única entrada desde el juego. Con el sonido apagado no hace nada.
 import { A, voice, fade, pan, dist, now, unlock, setOn, gain, filter, irBuffer } from './engine.js';
+import { walkBeat } from '../config.js';
 import { world } from '../world.js';
 import { events as goreEvents } from '../gore.js';
 
@@ -33,8 +34,8 @@ const R = {
   // 4.1 Jugador
   paso_azul: o => {
     const L = [N('M', [['lp', 220, 1]], 0.22 * r(0.15), 2, 70), N('B', [['bp', 1800, 2]], 0.05, 1, 18)];
-    // Duplicar pasos: paseo desde el segundo 10; en la huida, desde la misma tensión (s' ≥ 0,84 → h ≥ 7,4 s).
-    if ((!o.flight && o.walkT >= 10) || (o.flight && world.flightT >= 7.4)) L.push(N('M', [['lp', 176, 1]], 0.13, 2, 70, { at: 90 }), N('B', [['bp', 1440, 2]], 0.03, 1, 18, { at: 90 }));
+    // Duplicar pasos: paseo desde el pulso 10 (7 s); en la huida, desde la misma tensión (s' ≥ 0,84 → h ≥ 7,4 s).
+    if ((!o.flight && walkBeat(o.walkT) >= 10) || (o.flight && world.flightT >= 7.4)) L.push(N('M', [['lp', 176, 1]], 0.13, 2, 70, { at: 90 }), N('B', [['bp', 1440, 2]], 0.03, 1, 18, { at: 90 }));
     return { cat: 'pasos', prio: 12, bus: 'cuerpo', layers: L, fmul: r(0.08) }; },
   paso_rojo: () => ({ cat: 'pasos', prio: 12, bus: 'cuerpo', layers: paso_rojo_layers() }),
   paso_sangre: o => { const k = 0.4 + 0.1 * (o.pool ? 6 : o.charges || 0);
@@ -427,6 +428,162 @@ const R = {
     S('sine', [108, 30, 88], Math.min(0.9, 0.65 + 0.06 * (o.n || 1)), 0.5, 95, { shape: 'suave' }),
     ...click(2, rr(1900, 3400), 0.38),
   ] }),
+
+  // 4.18 Dopamina ×500 y botín expandido
+  multikill: o => {
+    const cnt = Math.max(2, Math.min(20, (o && o.count) || 2));
+    const k = 2 ** (Math.min(12, (cnt - 2) * 1.15) / 12);
+    const bright = Math.min(1, (cnt - 2) / 10);
+    const L = [
+      S('sine', [135, 48, 95], 0.42 + 0.1 * bright, 0.5, 105, { shape: 'suave', bus: 'cuerpo' }),
+      S('triangle', 440 * k, 0.16, 1, 95, { rev: 0.25 }),
+      S('triangle', 659.25 * k, 0.16 + 0.04 * bright, 1, 130, { at: 38, rev: 0.3 }),
+      N('B', [['bp', [1600 * k, Math.min(8200, 4200 * k), 75], 2.4]], 0.11 + 0.05 * bright, 0.5, 78),
+    ];
+    if (cnt >= 4) L.push(S('sine', Math.min(3520, 880 * k), 0.12 + 0.04 * bright, 1, 175, { at: 74, rev: 0.35 }));
+    return { cat: 'ui', prio: 2, bus: 'ui', layers: L };
+  },
+  racha_hito: o => {
+    const streakStep = o && o.streak ? Math.floor(Math.log2(Math.max(10, o.streak) / 10)) : 0;
+    const step = Math.max(0, Math.min(6, (o && (o.tier ?? o.step)) ?? streakStep));
+    const k = 2 ** (step / 12);
+    return { cat: 'ui', prio: 1, bus: 'cuerpo', layers: [
+      S('sine', [115, 36, 190], 0.55, 1, 210, { shape: 'suave', bus: 'cuerpo' }),
+      { src: 'sawtooth', srcs: [82.41 * k, 123.47 * k, 164.81 * k], filt: [['lp', [520, 2900, 105], 1.4]], shape: 'sucia', p: 0.095, a: 4, s: 85, d: 110, bus: 'cuerpo' },
+      { src: 'sawtooth', srcs: [123.47 * k, 164.81 * k, 246.94 * k, 329.63 * k], filt: [['lp', [680, 3800, 160], 1.5]], shape: 'sucia', p: 0.08, a: 6, s: 170, d: 280, at: 115, rev: 0.4, bus: 'cuerpo' },
+      N('B', [['hp', 3800]], 0.2, 0.5, 290, { at: 115, bus: 'armas' }),
+      S('triangle', 1318.5 * k, 0.11, 1, 290, { at: 125, rev: 0.35, bus: 'ui' }),
+    ] };
+  },
+  botin_iman: () => ({ cat: 'botin', prio: 6, bus: 'ui', fmul: r(0.05), layers: [
+    S('sine', [520, 1560, 165], 0.14, 8, 170, { am: ['sine', 24, 0.35], rev: 0.3 }),
+    S('triangle', [780, 2340, 165], 0.085, 10, 175, { rev: 0.3 }),
+    N('B', [['bp', [950, 4600, 175], 4.5]], 0.12, 12, 170),
+  ] }),
+  botin_fin_iman: () => ({ cat: 'botin', prio: 9, bus: 'ui', layers: [
+    S('sine', [1180, 440, 150], 0.09, 4, 155),
+    N('B', [['bp', [2600, 700, 140], 3.2]], 0.07, 4, 145),
+  ] }),
+  botin_nova: () => ({ cat: 'botin', prio: 3, bus: 'cuerpo', layers: [
+    N('B', [['hp', 2800]], 0.34, 0.3, 18, { bus: 'ui' }),
+    S('sine', [185, 38, 240], 0.64, 1, 260, { shape: 'suave', bus: 'cuerpo' }),
+    N('R', [['bp', [2800, 320, 320], 1.6]], 0.28, 2, 340, { rev: 0.35, bus: 'cuerpo' }),
+    S('sine', [659.25, 1318.5, 150], 0.11, 3, 250, { rev: 0.35, bus: 'ui' }),
+    S('triangle', 987.77, 0.09, 4, 260, { at: 22, rev: 0.35, bus: 'ui' }),
+  ] }),
+
+  // 4.19 Fenómenos de los 9 Círculos del Infierno
+  infierno_viento: () => ({ cat: 'presencia', prio: 5, bus: 'ambiente', fmul: r(0.08), layers: [
+    N('R', [['bp', pts([[0, 340], [190, 1480], [440, 460]]), 4.2]], 0.3, 55, 240, { s: 170, rev: 0.35 }),
+    N('B', [['bp', pts([[0, 920], [210, 3100], [440, 1100]]), 3.0]], 0.14, 65, 210, { s: 140 }),
+    S('sine', pts([[0, 420], [190, 790], [440, 360]]), 0.055, 70, 330, { rev: 0.3 }),
+  ] }),
+  infierno_granizo: () => ({ cat: 'presencia', prio: 6, bus: 'ambiente', fmul: r(0.12), layers: [
+    N('B', [['hp', 3400]], 0.32, 0.2, 18),
+    S('triangle', [1900, 680, 32], 0.2, 0.3, 36),
+    S('sine', [165, 58, 65], 0.36, 0.5, 75, { bus: 'cuerpo' }),
+    S('sine', rr(2600, 4400), 0.1, 0.3, 28, { at: 22 }),
+    S('sine', rr(3000, 5200), 0.075, 0.3, 24, { at: 48 }),
+  ] }),
+  infierno_roca: () => ({ cat: 'presencia', prio: 5, bus: 'cuerpo', fmul: r(0.07), layers: [
+    N('M', [['lp', [260, 140, 340]]], 0.46, 25, 220, { s: 140, am: ['sine', 9.5, 0.45] }),
+    S('sine', [92, 34, 220], 0.5, 4, 240, { shape: 'suave' }),
+    S('sine', 0, 0.07, 2, 240, { srcs: [740, 1185, 2040], rev: 0.35, bus: 'ambiente' }),
+    N('B', [['bp', [1600, 900, 180], 3.5]], 0.14, 5, 180, { bus: 'ambiente' }),
+  ] }),
+  infierno_fuego: () => ({ cat: 'presencia', prio: 5, bus: 'ambiente', fmul: r(0.08), layers: [
+    N('R', [['bp', [320, 1650, 120], 1.4]], 0.34, 8, 250, { s: 100, rev: 0.3 }),
+    N('M', [['lp', [480, 180, 320]]], 0.36, 10, 260, { s: 90, bus: 'cuerpo' }),
+    N('B', [['bp', [1100, 2900, 250], 1.8]], 0.2, 15, 230, { s: 80, am: ['sawtooth', 18, 0.5] }),
+    S('sine', [110, 42, 130], 0.4, 2, 150, { bus: 'cuerpo' }),
+    ...[40, 95, 160, 230].map(at => N('B', [['hp', 4200]], 0.11, 0, 8, { at })),
+  ] }),
+  infierno_geiser: () => ({ cat: 'presencia', prio: 5, bus: 'ambiente', fmul: r(0.08), layers: [
+    N('R', [['bp', [360, 1900, 220], 2.2]], 0.34, 12, 240, { s: 120, ffm: ['sine', 16, 220] }),
+    S('sine', [88, 36, 180], 0.48, 2, 200, { shape: 'suave', bus: 'cuerpo' }),
+    ...[25, 70, 120, 175, 235].map(at => S('sine', [rr(240, 480), rr(640, 1180), 26], 0.1, 1, 28, { at })),
+    N('B', [['hp', 3200]], 0.13, 15, 220, { rev: 0.3 }),
+  ] }),
+  infierno_hielo: () => ({ cat: 'presencia', prio: 5, bus: 'ambiente', fmul: r(0.08), layers: [
+    N('B', [['bp', 4200, 5]], 0.26, 0.2, 22),
+    N('B', [['bp', 5400, 6]], 0.2, 0.2, 26, { at: 32 }),
+    N('B', [['bp', 3100, 4]], 0.17, 0.3, 35, { at: 68 }),
+    S('sine', 0, 0.06, 0.5, 260, { srcs: [2217, 3322, 4698], rev: 0.4 }),
+    S('sawtooth', [130, 74, 240], 0.17, 4, 260, { filt: [['bp', [680, 280, 240], 4]], bus: 'cuerpo' }),
+  ] }),
+
+  // 4.20 Jefe Final Lucifer y Victoria celestial
+  boss_entra: () => ({ cat: 'poder', prio: 1, bus: 'cuerpo', bed: true, layers: [
+    S('sine', [82.41, 26, 760], 0.72, 4, 900, { shape: 'suave', bus: 'bestia' }),
+    { src: 'sawtooth', srcs: [82.41, 116.54, 123.47, 164.81], filt: [['lp', [240, 2200, 320], 1.5]], shape: 'sucia', p: 0.11, a: 55, s: 520, d: 640, rev: 0.5, bus: 'cuerpo' },
+    N('R', [['bp', [1800, 340, 700], 1.8]], 0.26, 40, 550, { s: 240, rev: 0.45, bus: 'ambiente' }),
+    S('sine', 0, 0.07, 2, 1200, { srcs: [164.81, 329.63, 454.9], at: 30, rev: 0.5, bus: 'ambiente' }),
+  ] }),
+  boss_aviso: () => ({ cat: 'armas', prio: 2, bus: 'armas', layers: [
+    S('sawtooth', [587.33, 1318.5, 210], 0.2, 4, 130, { s: 85, filt: [['bp', [900, 2600, 210], 4]] }),
+    S('triangle', 1174.66, 0.22, 1, 65, { bus: 'ui' }),
+    S('triangle', 1661.22, 0.24, 1, 95, { at: 75, rev: 0.25, bus: 'ui' }),
+    N('B', [['bp', [1400, 3800, 180], 2.5]], 0.17, 8, 180),
+  ] }),
+  boss_ataque: () => ({ cat: 'armas', prio: 2, bus: 'armas', fmul: r(0.04), layers: [
+    N('B', [['hp', 1600]], 0.48, 0.2, 28),
+    S('sine', [195, 38, 180], 0.66, 0.5, 210, { shape: 'suave', bus: 'cuerpo' }),
+    S('sawtooth', [440, 110, 210], 0.17, 1, 220, { filt: [['lp', [3200, 420, 210], 1.6]], shape: 'sucia' }),
+    N('R', [['bp', [2200, 380, 240], 1.4]], 0.24, 2, 260, { rev: 0.35 }),
+  ] }),
+  boss_golpe: () => ({ cat: 'golpe', prio: 3, bus: 'cuerpo', fmul: r(0.07), layers: [
+    S('sine', [135, 42, 115], 0.6, 0.5, 125, { shape: 'suave' }),
+    N('B', [['bp', 2600, 3]], 0.3, 0.2, 28, { bus: 'armas' }),
+    S('triangle', [1480, 620, 45], 0.16, 0.3, 50, { bus: 'armas' }),
+    N('R', [['bp', [900, 360, 75], 1.6]], 0.26, 1, 85, { bus: 'gore' }),
+  ] }),
+  boss_fase: () => ({ cat: 'poder', prio: 1, bus: 'cuerpo', bed: true, layers: [
+    N('B', [['hp', 1400]], 0.54, 0.2, 35, { bus: 'bestia' }),
+    S('sine', [115, 24, 580], 0.74, 1, 640, { shape: 'suave', bus: 'bestia' }),
+    { src: 'sawtooth', srcs: [[110, 164.81, 280], [155.56, 233.08, 280], [220, 329.63, 280]], filt: [['lp', [420, 3400, 280], 1.6]], shape: 'sucia', p: 0.12, a: 15, s: 310, d: 520, rev: 0.45, bus: 'cuerpo' },
+    N('R', [['bp', [2600, 420, 460], 1.3]], 0.3, 2, 480, { rev: 0.4, bus: 'cuerpo' }),
+    S('sine', 0, 0.075, 2, 560, { srcs: [880, 1244.5, 1760], at: 90, rev: 0.45, bus: 'ambiente' }),
+  ] }),
+  boss_muerte: () => ({ cat: 'poder', prio: 1, bus: 'cuerpo', bed: true, layers: [
+    // 4 estallidos crecientes de colapso
+    ...[
+      [0, 125, 36, 0.42, 2400, 0.28, 2800],
+      [240, 115, 34, 0.46, 2100, 0.31, 2500],
+      [520, 105, 30, 0.50, 1800, 0.35, 2200],
+      [860, 96, 28, 0.56, 1500, 0.38, 1950],
+    ].flatMap(([at, f0, f1, ps, bp, pn, ice]) => [
+      S('sine', [f0, f1, 180], ps, 1, 210, { shape: 'suave', at, bus: 'cuerpo' }),
+      N('B', [['bp', bp, 1.5]], pn, 0.5, 90, { at, rev: 0.3, bus: 'armas' }),
+      S('sine', ice, 0.065, 0.5, 180, { at: at + 10, rev: 0.35, bus: 'ambiente' }),
+    ]),
+    // 5.º estallido colosal y eco infernal descendente
+    N('B', [['hp', 1800]], 0.48, 0.2, 45, { at: 1240, bus: 'bestia' }),
+    S('sine', [105, 22, 920], 0.74, 1, 980, { shape: 'suave', at: 1240, bus: 'bestia' }),
+    N('R', [['bp', [1900, 240, 740], 1.1]], 0.38, 2, 760, { at: 1240, rev: 0.55, bus: 'cuerpo' }),
+    { src: 'sawtooth', srcs: [82.41, 116.54, 164.81], glide: [-700, 1200], filt: [['lp', [1600, 240, 1200], 1.5]], shape: 'sucia', p: 0.1, a: 30, s: 280, d: 1100, at: 1300, rev: 0.55, bus: 'ambiente' },
+  ] }),
+  victoria: () => ({ cat: 'ui', prio: 1, bus: 'ui', bed: true, layers: [
+    S('sine', 0, 0.065, 2, 2200, { srcs: [329.63, 659.25, 987.77, 1318.5, 1975.5], rev: 0.55 }),
+    S('sine', 164.81, 0.16, 60, 1700, { s: 600, rev: 0.4, bus: 'cuerpo' }),
+    S('triangle', 329.63, 0.13, 30, 1600, { s: 500, rev: 0.5 }),
+    S('triangle', 415.30, 0.12, 35, 1600, { s: 480, at: 90, rev: 0.5 }),
+    S('triangle', 493.88, 0.12, 35, 1650, { s: 480, at: 180, rev: 0.5 }),
+    S('sine', 659.25, 0.13, 45, 1800, { s: 550, at: 290, vib: [4.8, 8], rev: 0.55 }),
+    S('sine', 830.61, 0.085, 60, 1900, { s: 500, at: 420, vib: [5.1, 10], rev: 0.55 }),
+    S('sine', 2637.02, 0.032, 40, 1200, { at: 350, rev: 0.55 }),
+    S('sine', 3322.44, 0.024, 40, 1100, { at: 540, rev: 0.55 }),
+  ] }),
+  // Alias de compatibilidad con nombres de fenómenos/ataques emitidos por inferno.js y boss.js
+  inferno_granizo: o => R.infierno_granizo(o),
+  inferno_canto: o => R.infierno_roca(o),
+  inferno_fire: o => R.infierno_fuego(o),
+  inferno_styx: o => R.infierno_geiser(o),
+  inferno_phlegethon: o => R.infierno_geiser(o),
+  inferno_latigo: o => R.infierno_viento(o),
+  boss_rafaga: o => R.boss_ataque(o),
+  boss_rayo: o => R.boss_ataque(o),
+  boss_embestida: o => R.boss_ataque(o),
+  boss_fisura: o => R.infierno_hielo(o),
 };
 function bell(total) { return [1, 2, 2.76, 5.4].map((k, i) => S('sine', 196 * k, total * [1, 0.6, 0.4, 0.25][i] / 2.25, 1, 1400, { rev: 0.5 })); }
 function drops6(p, at0 = 0) { return Array.from({ length: 6 }, () => N('B', [['hp', 4000]], p, 0, 6, { at: at0 + rr(0, 120) })); }
@@ -526,7 +683,7 @@ export function snd(name, o = {}) {
   if (!A.ctx || !A.on) return null;
   const f = R[name]; if (!f) return null;
   const spec = f(o); if (!spec) return null;
-  if (A.hush && spec.cat !== 'ui') return null;             // 400 ms de silencio antes de la ruptura
+  if (A.hush && spec.cat !== 'ui') return null;             // silencio antes de la ruptura (paseo o huida)
   const pl = place(o);
   const opt = { pan: spec.pan != null ? spec.pan : pl.pan, panRamp: spec.panRamp, gain: (pl.gain ?? 1) * (spec.gainMul || 1) * (o.gain || 1), fmul: spec.fmul || 1 };
   if (spec.burst && (o.n > 0 || spec.tail)) opt.join = burstV;   // una ráfaga entera cuenta como una voz
